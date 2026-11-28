@@ -48,14 +48,19 @@ async function run(steps){if(busy)return;busy=true;try{if(!Array.isArray(steps)|
  }catch(e){$('status').textContent=e.message}finally{busy=false}}
 $('inspect').onclick=()=>run([{op:'inspect'}]);$('run').onclick=()=>{try{run(JSON.parse($('batch').value).steps)}catch(e){$('status').textContent=e.message}};
 
-const sessionKey='directOperatorSession';
+const sessionKey='directOperatorSession',deviceKey='directDeviceSession';
+$('extensionId').textContent=chrome.runtime.id;
+let device=null,lease=null,renewing=null;
+async function pairingRequest(path,body){const r=await fetch('http://127.0.0.1:8793/direct/v1/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',redirect:'error'});if(!r.ok)throw Error('Vinculación o renovación rechazada');return r.json()}
+async function renewLease(){if(!device)return null;if(lease&&lease.expires>Date.now()+30000)return lease.token;if(!renewing){const current=device,epoch=connectionEpoch;renewing=(async()=>{const next=await pairingRequest('renew',current);if(epoch!==connectionEpoch||current!==device)throw Error('Sesión desvinculada');lease=next;return lease.token})().finally(()=>{renewing=null})}return renewing}
+$('enroll').onclick=async()=>{if(busy||device)return;const code=$('enrollCode').value.trim();if(!/^[a-f0-9]{64}$/.test(code)||!confirm('¿Vincular este dispositivo? La credencial local de esta versión de prueba se conserva solo mientras Chrome esté abierto.'))return;busy=true;try{const d=await pairingRequest('enroll',{code});if(!/^[a-f0-9]{64}$/.test(d.secret)||typeof d.id!=='string')throw Error('Respuesta inválida');device={id:d.id,secret:d.secret};await chrome.storage.session.set({[deviceKey]:device});$('enrollCode').value='';await loadJobs()}catch(e){$('status').textContent=e.message}finally{busy=false}};
 let connectionEpoch=0;
 async function bridge(path,method='GET',body){
- const key=$('operatorKey').value.trim();const epoch=connectionEpoch;
+ const epoch=connectionEpoch;const key=device?await renewLease():$('operatorKey').value.trim();
  if(!/^[a-f0-9]{64}$/.test(key))throw Error('Introduce la clave temporal de Studio');
- const r=await fetch('http://127.0.0.1:8793/direct'+path,{method,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok){if(r.status===401){await chrome.storage.session.remove(sessionKey);$('operatorKey').value='';}throw Error(d.error||'Error de puente');}if(epoch!==connectionEpoch)throw Error('Sesión desvinculada');return d;
+ const r=await fetch('http://127.0.0.1:8793/direct'+path,{method,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok){if(r.status===401){lease=null;await chrome.storage.session.remove(sessionKey);$('operatorKey').value='';}throw Error(d.error||'Error de puente');}if(epoch!==connectionEpoch)throw Error('Sesión desvinculada');return d;
 }
-async function loadJobs(){try{const epoch=connectionEpoch;const key=$('operatorKey').value.trim();const d=await bridge('/v1/pending','POST',{});if(epoch!==connectionEpoch)return;await chrome.storage.session.set({[sessionKey]:key});$('connection').textContent='Conectado · sesión temporal';$('jobs').replaceChildren();for(const j of d.jobs){
+async function loadJobs(){try{const epoch=connectionEpoch;const key=$('operatorKey').value.trim();const d=await bridge('/v1/pending','POST',{});if(epoch!==connectionEpoch)return;if(!device)await chrome.storage.session.set({[sessionKey]:key});$('connection').textContent=device?'Conectado · dispositivo vinculado (prueba temporal)':'Conectado · sesión temporal';$('jobs').replaceChildren();for(const j of d.jobs){
  const item=document.createElement('div');item.className='item';const t=document.createElement('pre');t.textContent=JSON.stringify({origin:j.origin,steps:j.steps},null,2);item.append(t);
  const accept=document.createElement('button');accept.textContent='Revisar y ejecutar';accept.onclick=()=>executeJob(j);item.append(accept);
  const reject=document.createElement('button');reject.textContent='Rechazar';reject.onclick=async()=>{try{await bridge('/v1/jobs/'+j.id+'/reject','POST');await loadJobs()}catch(e){$('status').textContent=e.message}};item.append(reject);$('jobs').append(item)
@@ -80,6 +85,6 @@ async function executeJob(j){
  finally{if(claimed){try{const share=confirm('¿Compartir con el cliente los resultados mostrados? Las etiquetas pueden contener datos privados.');$('result').textContent=JSON.stringify(results,null,2);await bridge('/v1/jobs/'+j.id+'/finish','POST',{status,results:share?results:[]});}catch(e){$('status').textContent=e.message}}busy=false;await loadJobs()}
 }
 $('pending').onclick=loadJobs;
-$('disconnect').onclick=async()=>{if(busy)return;connectionEpoch++;await chrome.storage.session.remove(sessionKey);$('operatorKey').value='';$('jobs').replaceChildren();$('result').textContent='';$('connection').textContent='Desvinculado localmente';$('status').textContent='';};
-(async()=>{try{const saved=await chrome.storage.session.get(sessionKey);if(typeof saved[sessionKey]==='string'&&!$('operatorKey').value){$('operatorKey').value=saved[sessionKey];await loadJobs();}}catch{$('connection').textContent='No se pudo recuperar la sesión local';}})();
+$('disconnect').onclick=async()=>{if(busy)return;connectionEpoch++;device=null;lease=null;await chrome.storage.session.remove([sessionKey,deviceKey]);$('operatorKey').value='';$('jobs').replaceChildren();$('result').textContent='';$('connection').textContent='Desvinculado localmente';$('status').textContent='';};
+(async()=>{try{const saved=await chrome.storage.session.get([sessionKey,deviceKey]);if(saved[deviceKey]){device=saved[deviceKey];await loadJobs();return}if(typeof saved[sessionKey]==='string'&&!$('operatorKey').value){$('operatorKey').value=saved[sessionKey];await loadJobs();}}catch{$('connection').textContent='No se pudo recuperar la sesión local';}})();
 
