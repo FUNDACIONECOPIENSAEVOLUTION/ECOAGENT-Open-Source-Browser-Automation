@@ -116,3 +116,7 @@ $('nativeDiagnostic').onclick=async()=>{
  try{const p=await fetch('http://127.0.0.1:8793/direct/v1/pending',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});lines.push('Servidor local: '+(p.status===401?'Disponible (autenticación requerida)':'HTTP '+p.status))}catch{lines.push('Servidor local: no accesible')}
  el.textContent=lines.join('\n');
 };
+
+async function autoState(){try{const r=await chrome.runtime.sendMessage({type:'auto-scroll-status'});$('autoStatus').textContent=r?.enabled?'Activo · '+r.origin:'Desactivado'}catch{$('autoStatus').textContent='Modo autónomo no disponible'}}
+$('autoStart').onclick=async()=>{try{const t=await active();const origin=new URL(t.url).origin;if(!confirm('¿Autorizar desplazamientos automáticos en esta pestaña de '+origin+' hasta detenerlos o cerrar Chrome? No autoriza lectura de contenido, clics ni envíos.'))return;const r=await chrome.runtime.sendMessage({type:'auto-scroll-start',tabId:t.id,origin});if(!r?.ok)throw Error('No se pudo activar');await autoState()}catch(e){$('autoStatus').textContent=e.message}};
+$('autoStop').onclick=async()=>{await chrome.runtime.sendMessage({type:'auto-scroll-stop'});await autoState()};autoState();
