@@ -55,7 +55,10 @@ domainStatus();refresh();docs();queueStatus();activityStatus();manualStatus().th
    if(!authorized&&pairing){try{const m=/^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization||'');authorized=!!m&&pairing.authenticate(m[1],ext)}catch{authorized=false}}
    if(!authorized)return send(401,{error:'Authorization required'});
    try{
-    if(['GET','POST'].includes(req.method)&&req.url==='/direct/v1/pending')return send(200,{jobs:direct.pending()});
+    if(['GET','POST'].includes(req.method)&&req.url==='/direct/v1/pending'){
+     let report={};if(req.method==='POST'){let body='';for await(const c of req){body+=c;if(Buffer.byteLength(body)>2048)return send(413,{error:'Too large'})}if(body)report=JSON.parse(body)}
+     direct.observePoll(report);return send(200,{jobs:direct.pending()});
+    }
     const m=/^\/direct\/v1\/jobs\/([a-f0-9-]{36})\/(claim|reject|finish)$/.exec(req.url);
     if(req.method!=='POST'||!m)return send(404,{error:'Not found'});
     if(m[2]==='claim')return send(200,direct.claim(m[1]));

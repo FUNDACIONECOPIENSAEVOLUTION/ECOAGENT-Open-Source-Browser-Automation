@@ -1,24 +1,45 @@
 import {randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
 import {readURL} from './desktop-policy.mjs';
 import {validateJob} from '../bridge-protocol.mjs';
+import {allowedOrigins} from '../extension/background-policy.mjs';
 function externalOrigin(e){try{if(e.tag!=='a'||typeof e.externalOrigin!=='string')return {};const u=new URL(e.externalOrigin);if(u.origin!==e.externalOrigin||u.protocol!=='https:'||u.port||!['drive.google.com','docs.google.com','forms.gle'].includes(u.hostname))return {};return {externalOrigin:u.origin}}catch{return {}}}
 function safeLink(e,origin){try{if(e.tag!=='a'||typeof e.url!=='string'||e.url.length>2048)return {};const u=readURL(e.url);return u.origin===origin?{url:u.href}:{}}catch{return {}}}
 // Read-only first integration. A local operator chooses the active tab and whether to share labels.
 export function createDirectQueue({clock=Date.now,ttl=300000,limit=20}={}){
- const jobs=new Map();const key=randomBytes(32).toString('hex');
- function clean(){for(const [id,j] of jobs)if(clock()>=j.expires)jobs.delete(id)}
+ const jobs=new Map(),expired=new Map();let lastPoll=null;const key=randomBytes(32).toString('hex');
+ function clean(){const now=clock();for(const [id,j] of jobs)if(now>=j.expires){if(['pending','running'].includes(j.status)){expired.set(id,{id,origin:j.origin,status:'expired',expires:j.expires,result:null,diagnostic:{reason:j.status==='running'?'execution_unconfirmed':'not_claimed',requestedAt:j.requestedAt,claimedAt:j.claimedAt??null,automaticRetry:false}})}jobs.delete(id)}for(const [id,j] of expired)if(now>=j.expires+900000)expired.delete(id);while(expired.size>100)expired.delete(expired.keys().next().value)}
+ function diagnostic(j){
+  const p=lastPoll, fresh=p&&clock()-p.at<=90000;
+  let reason='awaiting_extension';
+  if(j.status==='pending'){
+   if(!allowedOrigins.includes(j.origin))reason='outside_automatic_scope';
+   else if(fresh){
+    if(!p.scope)reason='local_scope_unreported';
+    else if(j.steps[0].op==='inspect'&&(!p.inspectPublic||p.scope!==j.origin))reason='inspection_scope_mismatch';
+    else if(j.steps[0].op==='scroll'&&(p.scope!==j.origin||!p.visible))reason='waiting_visible_authorized_tab';
+    else if(j.steps[0].op==='open'&&p.scope!==j.origin&&!(p.multiOrigin&&p.backgroundOpen))reason='open_scope_mismatch';
+    else reason='waiting_claim';
+   }
+  }else if(j.status==='running')reason='execution_unconfirmed';else if(j.status==='completed')reason='executor_reported_completion';else reason=j.status;
+  return {reason,requestedAt:j.requestedAt,claimedAt:j.claimedAt??null,finishedAt:j.finishedAt??null,lastExtensionPoll:p?.at??null,extensionVersion:p?.version??null,pollFresh:!!fresh,automaticRetry:false};
+ }
+ function observePoll(report){
+  const v=typeof report?.version==='string'&&/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(report.version)?report.version:null;
+  const scope=allowedOrigins.includes(report?.scope)?report.scope:null;
+  lastPoll={at:clock(),version:v,scope,inspectPublic:report?.inspectPublic===true,backgroundOpen:report?.backgroundOpen===true,multiOrigin:report?.multiOrigin===true,visible:report?.visible===true};
+ }
  function get(id){clean();const j=jobs.get(id);if(!j)throw Error('Job unavailable');return j}
- function summary(j){return {id:j.id,origin:j.origin,status:j.status,expires:j.expires,result:j.result??null}}
+ function summary(j){return {id:j.id,origin:j.origin,status:j.status,expires:j.expires,result:j.result??null,diagnostic:diagnostic(j)}}
  return {
-  operatorKey:()=>key,
+  operatorKey:()=>key,observePoll,
   authenticate(value){const a=Buffer.from(typeof value==='string'?value:''),b=Buffer.from('Bearer '+key);return a.length===b.length&&timingSafeEqual(a,b)},
-  enqueue(origin,direction){clean();const v=validateJob({origin,steps:[{op:'inspect'}]});if(direction!==undefined){if(!['up','down'].includes(direction))throw Error('Invalid scroll direction');v.steps=[{op:'scroll',direction}];}if(new URL(v.origin).protocol!=='https:')throw Error('HTTPS required');if(jobs.size>=limit)throw Error('Queue full');const j={id:randomUUID(),...v,status:'pending',expires:clock()+ttl};jobs.set(j.id,j);return summary(j)},
-  open(url){clean();const u=readURL(url);if(jobs.size>=limit)throw Error('Queue full');const j={id:randomUUID(),origin:u.origin,steps:[{op:'open',url:u.href}],status:'pending',expires:clock()+ttl};jobs.set(j.id,j);return summary(j)},
+  enqueue(origin,direction){clean();const v=validateJob({origin,steps:[{op:'inspect'}]});if(direction!==undefined){if(!['up','down'].includes(direction))throw Error('Invalid scroll direction');v.steps=[{op:'scroll',direction}];}if(new URL(v.origin).protocol!=='https:')throw Error('HTTPS required');if(jobs.size>=limit)throw Error('Queue full');const j={id:randomUUID(),...v,status:'pending',requestedAt:clock(),expires:clock()+ttl};jobs.set(j.id,j);return summary(j)},
+  open(url){clean();const u=readURL(url);if(jobs.size>=limit)throw Error('Queue full');const j={id:randomUUID(),origin:u.origin,steps:[{op:'open',url:u.href}],status:'pending',requestedAt:clock(),expires:clock()+ttl};jobs.set(j.id,j);return summary(j)},
   activity(){clean();return [...jobs.values()].reverse().map(j=>({id:j.id,origin:j.origin,operation:j.steps[0].op,status:j.status,expires:j.expires}))},
   pending(){clean();return [...jobs.values()].filter(j=>j.status==='pending').map(({id,origin,steps})=>({id,origin,steps}))},
-  status(id){return summary(get(id))},
-  claim(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='running';return {ok:true}},
-  reject(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='rejected';return {ok:true}},
-  finish(id,input){const j=get(id);if(j.status!=='running')throw Error('Not running');if(!['completed','failed','cancelled'].includes(input?.status)||!Array.isArray(input.results)||input.results.length>1)throw Error('Invalid result');const x=input.results[0];let result=[];if(x&&x.op==='open'&&j.steps[0].op==='open'&&typeof x.ok==='boolean'){result=[{op:'open',ok:x.ok}]}else if(x&&x.op==='scroll'&&j.steps[0].op==='scroll'&&typeof x.ok==='boolean'){result=[{op:'scroll',ok:x.ok}]}else if(x&&x.op==='inspect'&&j.steps[0].op==='inspect'&&Array.isArray(x.elements)){result=[{op:'inspect',elements:x.elements.slice(0,100).map(e=>({id:Number.isInteger(e.id)?e.id:-1,tag:String(e.tag||'').slice(0,20),type:String(e.type||'').slice(0,30),label:String(e.label||'').slice(0,160),...safeLink(e,j.origin),...externalOrigin(e)}))}]}j.status=input.status;j.result=result;return {ok:true}}
+  status(id){clean();return expired.get(id)||summary(get(id))},
+  claim(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='running';j.claimedAt=clock();return {ok:true}},
+  reject(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='rejected';j.finishedAt=clock();return {ok:true}},
+  finish(id,input){const j=get(id);if(j.status!=='running')throw Error('Not running');if(!['completed','failed','cancelled'].includes(input?.status)||!Array.isArray(input.results)||input.results.length>1)throw Error('Invalid result');const x=input.results[0];let result=[];if(x&&x.op==='open'&&j.steps[0].op==='open'&&typeof x.ok==='boolean'){result=[{op:'open',ok:x.ok}]}else if(x&&x.op==='scroll'&&j.steps[0].op==='scroll'&&typeof x.ok==='boolean'){result=[{op:'scroll',ok:x.ok}]}else if(x&&x.op==='inspect'&&j.steps[0].op==='inspect'&&Array.isArray(x.elements)){result=[{op:'inspect',elements:x.elements.slice(0,100).map(e=>({id:Number.isInteger(e.id)?e.id:-1,tag:String(e.tag||'').slice(0,20),type:String(e.type||'').slice(0,30),label:String(e.label||'').slice(0,160),...safeLink(e,j.origin),...externalOrigin(e)}))}]}j.status=input.status;j.finishedAt=clock();j.result=result;return {ok:true}}
  };
 }
