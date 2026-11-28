@@ -33,7 +33,7 @@ test('worker activation, pending open, foreground guard and persistent activatio
  const run=new AsyncFunction('chrome','fetch','crypto','allowedOrigins','scrollJob','openJob','inspectJob','visibleWorkTab',body+'\nreturn {tick};');
  const worker=await run(chrome,fetch,webcrypto,allowedOrigins,scrollJob,openJob,inspectJob,visibleWorkTab);
  const send=(type,extra={})=>new Promise(resolve=>handlers.message({type,...extra},{id:'fixture',url:'chrome-extension://fixture/popup.html'},resolve));
- assert.equal((await send('auto-scroll-status')).enabled,false);
+ assert.equal((await send('auto-scroll-status')).enabled,false);assert.equal((await send('auto-scroll-poll')).code,'inactive');
  assert.equal((await send('auto-scroll-start',{tabId:1,origin})).ok,true);
  assert.equal(badge,'AUTO');
  assert.equal((await send('auto-scroll-status')).activity,'ready');
@@ -41,7 +41,7 @@ test('worker activation, pending open, foreground guard and persistent activatio
  focused=false;await worker.tick();
  assert.equal(queue.status(job.id).status,'pending');
  assert.equal((await send('auto-scroll-status')).activity,'paused');
- focused=true;await worker.tick();
+ focused=true;const poll=await send('auto-scroll-poll');assert.equal(poll.ok,true);assert.equal(poll.activity,'completed');
  assert.equal(created,1);
  assert.equal(queue.status(job.id).status,'completed');
  assert.equal((await send('auto-scroll-status')).activity,'completed');
