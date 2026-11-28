@@ -20,6 +20,8 @@ import {createDirectEnrollment} from './direct-enrollment.mjs';
 import {createDirectSessions} from './direct-sessions.mjs';
 import {createDirectQueue} from './direct-queue.mjs';
 const direct=createDirectQueue();
+import {createMissionPolicy} from './mission-policy.mjs';
+const missions=createMissionPolicy();
 import {createActivityLog} from './activity-log.mjs';
 const activity=createActivityLog();
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -105,7 +107,7 @@ const {createFileTransfer}=await import('./file-transfer.mjs');
 const transfer=createFileTransfer(vault);
 server.tool('ecoagent_file_transfer','Receive exact bytes of a file already created by ChatGPT, in bounded base64 chunks; no local paths, URLs, generation, or external upload. Begin with name, size and SHA256; append sequential chunks; finish to obtain a vault document ID.',{action:z.enum(['begin','append','finish','cancel']),transfer:z.string().uuid().optional(),name:z.string().max(180).optional(),size:z.number().int().positive().max(25*1024*1024).optional(),sha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),offset:z.number().int().nonnegative().optional(),data:z.string().max(87384).optional()},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_file_transfer',async()=>transfer.execute(args)));
 let approvalUI;
-async function ensureLocalUI(){if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local UI disabled');if(!approvalUI){const {startApprovalUI}=await import('./approval-ui.mjs');approvalUI=await startApprovalUI(approvals,{vault,manual,queue:pageQueue,activity,direct,pairing,domains:{list:domainCatalog,enable:origin=>{if(busy||control.status().mode==='human')throw Error('Browser busy');return enableDomain(origin)}}});console.error('ECOAGENT local UI started (loopback only)')}return approvalUI}
+async function ensureLocalUI(){if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local UI disabled');if(!approvalUI){const {startApprovalUI}=await import('./approval-ui.mjs');approvalUI=await startApprovalUI(approvals,{vault,manual,queue:pageQueue,activity,direct,pairing,missions,domains:{list:domainCatalog,enable:origin=>{if(busy||control.status().mode==='human')throw Error('Browser busy');return enableDomain(origin)}}});console.error('ECOAGENT local UI started (loopback only)')}return approvalUI}
 server.tool('ecoagent_request_demo_approval','Request local human approval for a synthetic document action. Does not authorize or execute the action.',{session:sessionId,action:z.enum(['demo-attach','demo-download'])},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,action})=>exclusive('ecoagent_request_demo_approval',async()=>{
  if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local approval UI disabled');
  const s=await live.inspect(session);if(!s.demo)throw Error('Demo session required');
@@ -226,4 +228,10 @@ server.tool('ecoagent_control_status','Read current AI/human control mode.',{},{
 server.tool('ecoagent_direct_inspect','Queue a read-only inspection of one HTTPS origin in the locally authorized Chrome tab. Local extension operator must approve and explicitly share metadata. No credentials or mutations.',{origin:z.string().url().max(512)},{readOnlyHint:false,openWorldHint:false},async({origin})=>exclusive('ecoagent_direct_inspect',async()=>{await ensureLocalUI();return direct.enqueue(origin)}));
 server.tool('ecoagent_direct_scroll','Queue one bounded scroll in the active HTTPS Chrome tab. Requires local operator approval; no clicks, data entry or submission.',{origin:z.string().url().max(512),direction:z.enum(['up','down'])},{readOnlyHint:false,openWorldHint:false},async({origin,direction})=>exclusive('ecoagent_direct_scroll',async()=>{await ensureLocalUI();return direct.enqueue(origin,direction)}));
 server.tool('ecoagent_direct_status','Check an existing Chrome Direct inspection request; no automatic execution.',{job:sessionId},{readOnlyHint:true,openWorldHint:false},async({job})=>exclusive('ecoagent_direct_status',async()=>direct.status(job)));
+server.tool('ecoagent_mission','Request or list a locally approved public anonymous research mission, or read one approved URL under that mission. No automatic approval, private sessions, uploads, payments or submission.',{action:z.enum(['request','list','read']),description:z.string().max(300).optional(),origins:z.array(z.string().url().max(512)).max(10).optional(),ttl:z.number().int().min(1000).max(86400000).optional(),maxActions:z.number().int().min(1).max(500).optional(),mission:z.string().uuid().optional(),url:z.string().url().max(2048).optional()},{readOnlyHint:false,openWorldHint:true},async(args)=>exclusive('ecoagent_mission',async()=>{
+ if(args.action==='list')return {missions:missions.list()};
+ if(args.action==='request'){await ensureLocalUI();return missions.request({description:args.description,origins:args.origins,operations:['public-read'],ttl:args.ttl,maxActions:args.maxActions})}
+ const url=readURL(args.url);const permit=missions.consume(args.mission,{origin:url.origin,operation:'public-read',anonymous:true});
+ const page=await readPage(url.href);return {mission:permit.id,remaining:permit.remaining,page};
+}));
 await server.connect(new StdioServerTransport());
