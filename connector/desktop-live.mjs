@@ -180,9 +180,9 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     if(!await handle.isVisible().catch(()=>false))continue;
     const info=await handle.evaluate(e=>({tag:'a',type:'',name:'',label:(e.getAttribute('aria-label')||e.innerText||e.querySelector('img[alt]')?.alt||'').trim().replace(/\s+/g,' ').slice(0,160),href:e.href,download:e.hasAttribute('download')})).catch(()=>null);
     if(!info||info.download||!info.label.toLowerCase().includes(needle)||sensitiveField(info))continue;
-    let href;try{const u=readURL(info.href);if(u.origin!==s.origin||(s.demo&&![fixture,fixtureNext].includes(u.href)))continue;href=u.href}catch{continue}
-    const ref=randomUUID();s.refs.set(ref,{handle,info,href});retained.add(handle);
-    actionable.push({id:ref,label:info.label,tag:'a',follow:true,inViewport:await handle.evaluate(e=>{const r=e.getBoundingClientRect();return r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth})});
+    let href=null,external=null;try{const u=readURL(info.href);if(u.origin===s.origin&&(!s.demo||[fixture,fixtureNext].includes(u.href)))href=u.href;else if(!s.demo&&!s.draftMode&&s.status===200&&u.origin!==s.origin)external=u.href;else continue}catch{continue}
+    const ref=randomUUID();s.refs.set(ref,{handle,info,href,external});retained.add(handle);
+    actionable.push({id:ref,label:info.label,tag:'a',follow:true,...(external?{externalOrigin:new URL(external).origin}:{}),inViewport:await handle.evaluate(e=>{const r=e.getBoundingClientRect();return r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth})});
    }
   }finally{for(const h of links)if(!retained.has(h))await h.dispose().catch(()=>{})}
   return {session:s.id,snapshot:s.snapshot,matches,actionable,truncated:matches.length===40||actionable.length===40||links.length>1000};
