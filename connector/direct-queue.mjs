@@ -9,11 +9,11 @@ export function createDirectQueue({clock=Date.now,ttl=300000,limit=20}={}){
  return {
   operatorKey:()=>key,
   authenticate(value){const a=Buffer.from(typeof value==='string'?value:''),b=Buffer.from('Bearer '+key);return a.length===b.length&&timingSafeEqual(a,b)},
-  enqueue(origin){clean();const v=validateJob({origin,steps:[{op:'inspect'}]});if(new URL(v.origin).protocol!=='https:')throw Error('HTTPS required');if(jobs.size>=limit)throw Error('Queue full');const j={id:randomUUID(),...v,status:'pending',expires:clock()+ttl};jobs.set(j.id,j);return summary(j)},
+  enqueue(origin,direction){clean();const v=validateJob({origin,steps:[{op:'inspect'}]});if(direction!==undefined){if(!['up','down'].includes(direction))throw Error('Invalid scroll direction');v.steps=[{op:'scroll',direction}];}if(new URL(v.origin).protocol!=='https:')throw Error('HTTPS required');if(jobs.size>=limit)throw Error('Queue full');const j={id:randomUUID(),...v,status:'pending',expires:clock()+ttl};jobs.set(j.id,j);return summary(j)},
   pending(){clean();return [...jobs.values()].filter(j=>j.status==='pending').map(({id,origin,steps})=>({id,origin,steps}))},
   status(id){return summary(get(id))},
   claim(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='running';return {ok:true}},
   reject(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='rejected';return {ok:true}},
-  finish(id,input){const j=get(id);if(j.status!=='running')throw Error('Not running');if(!['completed','failed','cancelled'].includes(input?.status)||!Array.isArray(input.results)||input.results.length>1)throw Error('Invalid result');const x=input.results[0];let result=[];if(x&&x.op==='inspect'&&Array.isArray(x.elements)){result=[{op:'inspect',elements:x.elements.slice(0,100).map(e=>({id:Number.isInteger(e.id)?e.id:-1,tag:String(e.tag||'').slice(0,20),type:String(e.type||'').slice(0,30),label:String(e.label||'').slice(0,160)}))}]}j.status=input.status;j.result=result;return {ok:true}}
+  finish(id,input){const j=get(id);if(j.status!=='running')throw Error('Not running');if(!['completed','failed','cancelled'].includes(input?.status)||!Array.isArray(input.results)||input.results.length>1)throw Error('Invalid result');const x=input.results[0];let result=[];if(x&&x.op==='scroll'&&j.steps[0].op==='scroll'&&typeof x.ok==='boolean'){result=[{op:'scroll',ok:x.ok}]}else if(x&&x.op==='inspect'&&j.steps[0].op==='inspect'&&Array.isArray(x.elements)){result=[{op:'inspect',elements:x.elements.slice(0,100).map(e=>({id:Number.isInteger(e.id)?e.id:-1,tag:String(e.tag||'').slice(0,20),type:String(e.type||'').slice(0,30),label:String(e.label||'').slice(0,160)}))}]}j.status=input.status;j.result=result;return {ok:true}}
  };
 }
