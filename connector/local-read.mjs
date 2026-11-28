@@ -1,8 +1,9 @@
 import {chromium} from 'playwright';
+import {browserEngine} from './browser-engine.mjs';
 import {readURL,requestAllowed,cleanLinks,pageOutcome,cleanFields,restoreChildDomains} from './desktop-policy.mjs';
 restoreChildDomains(process.env.ECOAGENT_CHILD_APPROVED_DOMAINS);
 const u=readURL(process.argv[2]||'');
-const b=await chromium.launch({headless:true,chromiumSandbox:true});
+const b=await chromium.launch({...browserEngine(),headless:true,chromiumSandbox:true});
 try{
  const c=await b.newContext({acceptDownloads:false,serviceWorkers:'block'});
  // Intercept redirects before Chromium can request a new origin. No automatic redirect following.
