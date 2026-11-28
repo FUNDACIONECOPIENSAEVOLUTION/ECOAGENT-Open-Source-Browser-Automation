@@ -15,6 +15,10 @@ function pageOperation(op,arg){
  const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
  const label=e=>(e.getAttribute('aria-label')||Array.from(e.labels||[]).map(l=>{const c=l.cloneNode(true);c.querySelectorAll('input,select,textarea,button,script,style').forEach(n=>n.remove());return (c.textContent||'').replace(/\s+/g,' ').trim()}).join(' ').trim()||e.placeholder||e.innerText||e.name||'').trim().slice(0,160);
  if(authPage())return {ok:false,error:'Página de autenticación: usa Chrome manualmente y vuelve a inspeccionar.'};
+ if(op==='scroll'){
+  if(location.origin!==arg.origin||!['up','down'].includes(arg.direction))return {ok:false};
+  globalThis.__ecoagent=null;window.scrollBy({top:(arg.direction==='down'?1:-1)*Math.min(window.innerHeight*0.8,800),behavior:'instant'});return {ok:true};
+ }
  if(op==='inspect'){
   const elements=Array.from(document.querySelectorAll('a[href],button,input,textarea,select,[role=button]')).filter(e=>visible(e)&&!sensitive(e)).slice(0,100);
   const nonce=crypto.randomUUID();globalThis.__ecoagent={nonce,elements};
@@ -74,8 +78,13 @@ async function executeJob(j){
  if(!confirm('¿Ejecutar solicitud en '+j.origin+'? Revisa cada acción.'))return;
  await bridge('/v1/jobs/'+j.id+'/claim','POST');claimed=true;
  for(const a of j.steps){
- if(a.op!=='inspect')throw Error('Esta conexión solo permite inspección supervisada');
+ if(!['inspect','scroll'].includes(a.op))throw Error('Operación remota no permitida');
  const current=await active();if(current.id!==target||new URL(current.url).origin!==j.origin)throw Error('La pestaña u origen cambió');
+ if(a.op==='scroll'){
+  if(!['up','down'].includes(a.direction))throw Error('Dirección inválida');
+  const [execution]=await chrome.scripting.executeScript({target:{tabId:target},func:pageOperation,args:['scroll',{origin:j.origin,direction:a.direction}]});
+  const ok=execution?.result?.ok===true;results.push({op:'scroll',ok});snapshot=null;$('elements').replaceChildren();if(!ok)status='failed';continue;
+ }
  const snap=await operate('inspect');if(!snap.ok||snap.origin!==j.origin)throw Error(snap.error||'Origen no coincide');
  if(a.op==='inspect'){results.push({op:'inspect',elements:snap.elements});continue}
  const matches=snap.elements.filter(e=>e.label===a.label);if(matches.length!==1)throw Error('Etiqueta ausente o ambigua: '+a.label);
