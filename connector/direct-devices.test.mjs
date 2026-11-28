@@ -14,10 +14,12 @@ test('device survives registry recreation, exact origin and verifier only',()=>{
  assert.equal(b.revoke(d.id),true);
  assert.equal(createDirectDevices(f).verify({...d,origin}),false);
 });
-test('device expiration, capacity and corrupt store fail closed',()=>{
- const f=fixture(),a=createDirectDevices({...f,limit:1,lifetime:50}),d=a.enroll(origin);
+test('device remains authorized indefinitely; capacity and corrupt store fail closed',()=>{
+ const f=fixture(),a=createDirectDevices({...f,limit:1}),d=a.enroll(origin);
  assert.throws(()=>a.enroll(origin),/limit/);
- f.advance(51);assert.equal(a.verify({...d,origin}),false);
+ f.advance(3650*86400000);assert.equal(createDirectDevices(f).verify({...d,origin}),true);
+ assert.equal(a.revoke(d.id),true);assert.equal(createDirectDevices(f).verify({...d,origin}),false);
+ assert.ok(a.enroll(origin).id);
  assert.throws(()=>a.enroll('https://example.org'),/origin/);
  f.store.write([{id:'bad'}]);assert.throws(()=>a.list(),/Invalid/);
  assert.throws(()=>createDirectDevices(),/store/);
