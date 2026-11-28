@@ -10,3 +10,6 @@ export function visibleWorkTab(scope,tab,window){try{return !!scope&&tab?.id===s
 
 // New tab only: never replace a user's existing form or repeat a POST.
 export function openJob(job,scope){try{if(!scope||!allowedOrigins.includes(scope.origin)||!Number.isInteger(scope.tabId)||!allowedOrigins.includes(job?.origin)||(job.origin!==scope.origin&&!(scope.backgroundOpen===true&&scope.multiOrigin===true&&Number.isFinite(scope.expires)&&Date.now()<scope.expires))||!Array.isArray(job.steps)||job.steps.length!==1||! /^[a-f0-9-]{36}$/.test(job.id||''))return null;const step=job.steps[0];if(step.op!=='open'||typeof step.url!=='string'||step.url.length>2048)return null;const u=new URL(step.url);if(u.protocol!=='https:'||u.origin!==job.origin||u.username||u.password||u.search||u.hash)return null;return {id:job.id,op:'open',url:u.href}}catch{return null}}
+
+// Read structural link/control metadata only from the exact locally selected tab.
+export function inspectJob(job,scope){if(!scope?.inspectPublic||!allowedOrigins.includes(scope.origin)||job?.origin!==scope.origin||!Number.isInteger(scope.tabId)||!Array.isArray(job.steps)||job.steps.length!==1||job.steps[0]?.op!=='inspect'||! /^[a-f0-9-]{36}$/.test(job.id||''))return null;return {id:job.id,op:'inspect'}}

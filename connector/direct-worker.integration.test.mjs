@@ -19,7 +19,7 @@ test('worker activation, pending open, foreground guard and persistent activatio
   async remove(keys){for(const k of Array.isArray(keys)?keys:[keys])data.delete(k)}
  };
  const chrome={
-  storage:{session},action:{async setBadgeText({text}){badge=text}},
+  scripting:{async executeScript({target}){assert.equal(target.tabId,1);return [{result:[{id:0,tag:'button',type:'button',label:'Control button'}]}]}},storage:{session},action:{async setBadgeText({text}){badge=text}},
   alarms:{async clear(){},async create(){if(failAlarm)throw Error('fixture alarm failure')},onAlarm:event('alarm')},
   tabs:{async get(){return {...tab}},async create(options){assert.equal(options.url,expectedUrl);assert.equal(options.active,expectedActive);created++;return {id:9}},onActivated:event('activated'),onRemoved:event('removed'),onUpdated:event('updated')},
   windows:{async get(){return {id:2,focused,state:'normal'}},onFocusChanged:event('focus')},
@@ -27,11 +27,11 @@ test('worker activation, pending open, foreground guard and persistent activatio
  };
  const fetch=async(url,options)=>{const route=new URL(url).pathname.split('/direct/v1/')[1];const body=JSON.parse(options.body);let value;if(route==='renew')value={token:'a'.repeat(64)};else if(route==='pending')value={jobs:queue.pending()};else{const [,id,action]=route.split('/');value=action==='claim'?queue.claim(id):queue.finish(id,body)}return {ok:true,json:async()=>value}};
  // Import-free execution of the unchanged worker body with explicit mock dependencies.
- const {allowedOrigins,scrollJob,openJob,visibleWorkTab}=await import(policy);
+ const {allowedOrigins,scrollJob,openJob,inspectJob,visibleWorkTab}=await import(policy);
  const body=source.replace(/^import[^\n]*\n/,'');
  const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
- const run=new AsyncFunction('chrome','fetch','crypto','allowedOrigins','scrollJob','openJob','visibleWorkTab',body+'\nreturn {tick};');
- const worker=await run(chrome,fetch,webcrypto,allowedOrigins,scrollJob,openJob,visibleWorkTab);
+ const run=new AsyncFunction('chrome','fetch','crypto','allowedOrigins','scrollJob','openJob','inspectJob','visibleWorkTab',body+'\nreturn {tick};');
+ const worker=await run(chrome,fetch,webcrypto,allowedOrigins,scrollJob,openJob,inspectJob,visibleWorkTab);
  const send=(type,extra={})=>new Promise(resolve=>handlers.message({type,...extra},{id:'fixture',url:'chrome-extension://fixture/popup.html'},resolve));
  assert.equal((await send('auto-scroll-status')).enabled,false);
  assert.equal((await send('auto-scroll-start',{tabId:1,origin})).ok,true);
@@ -51,6 +51,7 @@ test('worker activation, pending open, foreground guard and persistent activatio
  const bgJob=queue.open(origin+'/work');await worker.tick();assert.equal(queue.status(bgJob.id).status,'completed');assert.equal(created,2);assert.equal((await send('auto-scroll-status')).backgroundOpen,true);
  const scroll=queue.enqueue(origin,'down');await worker.tick();assert.equal(queue.status(scroll.id).status,'pending');await send('auto-scroll-stop');await worker.tick();assert.equal(created,2);
  expectedUrl='https://www.undp.org/es/colombia';const cross=queue.open(expectedUrl);assert.equal((await send('auto-scroll-start',{tabId:1,origin,backgroundOpen:true})).ok,true);await worker.tick();assert.equal(queue.status(cross.id).status,'pending');await send('auto-scroll-stop');assert.equal((await send('auto-scroll-start',{tabId:1,origin,backgroundOpen:true,multiOrigin:true})).ok,true);await worker.tick();assert.equal(queue.status(cross.id).status,'completed');assert.equal(created,3);assert.equal((await send('auto-scroll-status')).multiOrigin,true);await send('auto-scroll-stop');
+ assert.equal((await send('auto-scroll-start',{tabId:1,origin,backgroundOpen:true,inspectPublic:true})).ok,true);const inspection=queue.enqueue(origin);await worker.tick();assert.equal(queue.status(inspection.id).status,'completed');assert.equal(queue.status(inspection.id).result[0].elements[0].label,'Control button');await send('auto-scroll-stop');
  failAlarm=true;assert.equal((await send('auto-scroll-start',{tabId:1,origin})).code,'activation_alarm');
  const status=await send('auto-scroll-status');assert.equal(status.enabled,false);assert.equal(status.activationError,'activation_alarm');
  assert.equal((await send('auto-scroll-status')).activationError,'activation_alarm');
