@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDirectDevices} from './direct-devices.mjs';
+import {createDirectSessions} from './direct-sessions.mjs';
+const origin='chrome-extension://'+'a'.repeat(32);
+test('renewal survives device registry recreation, expires sessions only, rotation and revocation invalidate',()=>{
+ let rows=[],now=1;const store={read:()=>structuredClone(rows),write:x=>{rows=structuredClone(x)}};
+ const devices=createDirectDevices({store}),d={...devices.enroll(origin),origin};
+ const s=createDirectSessions({devices,clock:()=>now,ttl:100});
+ const a=s.renew(d);assert.equal(s.authenticate({...a,origin}),true);
+ assert.equal(s.authenticate({...a,origin:'chrome-extension://'+'b'.repeat(32)}),false);
+ const b=s.renew(d);assert.equal(s.authenticate({...a,origin}),false);
+ now+=101;assert.equal(s.authenticate({...b,origin}),false);
+ now+=3650*86400000;
+ const restored=createDirectDevices({store}),next=createDirectSessions({devices:restored,clock:()=>now});
+ const c=next.renew(d);assert.equal(next.authenticate({...c,origin}),true);
+ assert.throws(()=>next.renew({...d,secret:'0'.repeat(64)}),/authorization/);
+ restored.revoke(d.id);assert.equal(next.authenticate({...c,origin}),false);
+ assert.throws(()=>next.renew(d),/authorization/);
+});
