@@ -13,16 +13,16 @@ if($Remove){
 if($Register){
  if(!(Test-Path -LiteralPath $script -PathType Leaf)){throw 'Install reviewed script in D:\ECOAGENT\scripts first'}
  $user=[Security.Principal.WindowsIdentity]::GetCurrent().Name
- $args='-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "'+$script+'"'
+ $args='-NoProfile -NonInteractive -WindowStyle Minimized -ExecutionPolicy RemoteSigned -File "'+$script+'"'
  if($EnableApprovalUI){$args+=' -EnableApprovalUI'}
  if($EnableVisibleBrowser){$args+=' -EnableVisibleBrowser'}
  $action=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $args -WorkingDirectory $root
  $logon=New-ScheduledTaskTrigger -AtLogOn -User $user
- $repeat=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 365)
+ $repeat=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 5)
  $principal=New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
  $settings=New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 3) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
  Register-ScheduledTask -TaskName $task -Action $action -Trigger @($logon,$repeat) -Principal $principal -Settings $settings -Force|Out-Null
- Write-Host 'Watchdog registered for current signed-in user; checks every five minutes for one year plus logon.'
+ Write-Host 'Watchdog registered for current signed-in user; checks every five minutes indefinitely plus logon.'
  return
 }
 $tunnel=Join-Path $root 'tools\tunnel-client\tunnel-client.exe'
