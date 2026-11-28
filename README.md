@@ -1,11 +1,14 @@
 # ECOAGENT — navegador y conector nativo para ChatGPT Web
 
-## Estado del proyecto (27 de noviembre de 2026)
-El conector MCP nativo tiene código **v0.30.1** y 35 herramientas registradas; el motor Windows no debe considerarse actualizado hasta comprobar instalación, túnel y descubrimiento real desde ChatGPT. En la última comprobación, el túnel respondió `Session terminated` y ChatGPT exponía solo dos herramientas: por tanto, **no hay conexión operativa demostrada**. Se corrigieron referencias de vista previa y pérdidas silenciosas al seguir enlaces con cambios pendientes; esta corrección requiere validación CI y actualización local. La carga de documentos actual solo prepara borradores estáticos; no constituye envío ni postulación.
+## Estado comprobado (28 de noviembre de 2026)
+- Rama main, código ECOAGENT **v0.67.0**; la comprobación del conector MCP local devolvió `ok: true`, `mode: local-stdio`, `version: 0.67.0`.
+- Chrome instalado es el motor principal y Chromium el alternativo. La confirmación del conector **no confirma** la instalación de la extensión, el emparejamiento de Chrome Direct ni una postulación real.
+- La extensión **ECOAGENT Direct v0.5.0** (`extension/`) usa `activeTab`, `scripting` y un puente restringido a `127.0.0.1:8793`. La revisión humana controla la inspección de metadatos; no envía credenciales ni ejecuta acciones remotas de escritura.
+- El código v0.67.0 declara **56 herramientas MCP** y añade `ecoagent_direct_inspect` y `ecoagent_direct_status`. La lista mostrada en ChatGPT puede estar desactualizada hasta reconectar el plugin.
+- **Paso pendiente:** comprobar carga de la extensión en Chrome, inspección local, emparejamiento y ciclo completo de cola MCP. No hay comprobante de postulación real atribuido a este flujo.
 
-El [informe de continuidad v0.30.1](docs/desktop-0301.md) separa el estado del código de las pruebas, despliegue y uso real.
+**Continuación:** [instalar/verificar Chrome Direct](docs/CHROME.md), [diagnóstico seguro del sistema](scripts/diagnose-ecoagent.ps1) y [diagnóstico de la extensión](scripts/check-chrome-direct.mjs).
 
-Para diagnosticar el equipo Windows sin divulgar secretos, ejecute en PowerShell desde `D:\\ECOAGENT` el script de [diagnóstico seguro](scripts/diagnose-ecoagent.ps1): `powershell -NoProfile -File .\\scripts\\diagnose-ecoagent.ps1`. No actualiza, instala ni detiene el navegador.
 
 ---
 
