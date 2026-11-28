@@ -52,10 +52,10 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     if(!info)continue;
     const attachment=(s.demo||s.draftMode)&&s.status===200&&info.tag==='input'&&info.type==='file'&&!info.disabled;
     if(!attachment&&sensitiveField(info))continue;
-    const id=randomUUID();let href=null;if(info.href)try{const u=readURL(info.href);if(u.origin===s.origin&&(!s.demo||u.href===fixtureNext||u.href===fixture))href=u.href}catch{}
+    const id=randomUUID();let href=null,external=null;if(info.href)try{const u=readURL(info.href);if(u.origin===s.origin&&(!s.demo||u.href===fixtureNext||u.href===fixture))href=u.href;else if(!s.demo&&!s.draftMode&&s.status===200)external=u.href}catch{}
     const draft=(s.demo||s.draftMode)&&canDraft(info)&&s.status===200;
     const toggle=(s.demo||s.draftMode)&&s.status===200&&info.tag==='input'&&['checkbox','radio'].includes(info.type)&&!info.disabled&&!info.readOnly;
-    s.refs.set(id,{handle,info,href});fields.push({id,tag:info.tag,type:info.type,label:String(info.label).replace(/\s+/g,' ').trim().slice(0,160),required:info.required,draft,toggle,attachment,follow:!!href,inViewport:await handle.evaluate(e=>{const r=e.getBoundingClientRect();return r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth}),click:!!(s.dynamicDemo&&s.page.url()===fixture&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>['expand','nextStage','previousStage'].includes(e.id)))});
+    s.refs.set(id,{handle,info,href,external});fields.push({id,tag:info.tag,type:info.type,label:String(info.label).replace(/\s+/g,' ').trim().slice(0,160),required:info.required,draft,toggle,attachment,follow:!!href||!!external,...(external?{externalOrigin:new URL(external).origin}:{}),inViewport:await handle.evaluate(e=>{const r=e.getBoundingClientRect();return r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth}),click:!!(s.dynamicDemo&&s.page.url()===fixture&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>['expand','nextStage','previousStage'].includes(e.id)))});
    }
   }finally{for(const h of nodes)if(![...s.refs.values()].some(r=>r.handle===h))await h.dispose().catch(()=>{})}
   return {session:s.id,snapshot:s.snapshot,demo:s.demo,draftMode:s.draftMode,dynamicDraft:!!s.dynamicDraft,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),title:await s.page.title(),status:s.status,outcome:pageOutcome(s.status),resourceDiagnostics:s.resources.snapshot(),text:(await s.page.locator('body').innerText({timeout:5000})).slice(0,5000),elements:fields};
@@ -89,6 +89,16 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
  }
  async function run(id,fn){const s=lookup(id);s.active=true;try{return await fn(s)}catch(e){if(!(e instanceof StaleReferenceError))await close();throw e}finally{s.active=false;if(session===s)arm(s)}}
  return {
+ // Cross-origin research is opened in a fresh anonymous session; never changes the source or its routing policy.
+ externalLink:(id,ref,element)=>run(id,async s=>{
+  const r=findRef(ref,s.snapshot,s.refs,element);
+  if(!r.external)return null;
+  if(s.demo||s.draftMode||s.status!==200)throw new StaleReferenceError('External research only');
+  await assertSafePage(s);
+  if(!await r.handle.evaluate((e,url)=>e.isConnected&&e.tagName==='A'&&e.href===url&&!e.hasAttribute('download'),r.external))throw new StaleReferenceError('Link changed');
+  const u=readURL(r.external);if(u.origin===s.origin)throw new StaleReferenceError('Not external');
+  return u.href;
+ }),
  async open(url,demo=false,draftMode=false,dynamicDemo=false,dynamicDraft=false){
   if(session)throw Error('Close current live session first');const u=readURL(demo?fixture:url);
   // Import lazily: health and invalid-input tests work without browser installation.
