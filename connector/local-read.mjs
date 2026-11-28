@@ -1,5 +1,6 @@
 import {chromium} from 'playwright';
-import {readURL,requestAllowed,cleanLinks,pageOutcome,cleanFields} from './desktop-policy.mjs';
+import {readURL,requestAllowed,cleanLinks,pageOutcome,cleanFields,restoreChildDomains} from './desktop-policy.mjs';
+restoreChildDomains(process.env.ECOAGENT_CHILD_APPROVED_DOMAINS);
 const u=readURL(process.argv[2]||'');
 const b=await chromium.launch({headless:true,chromiumSandbox:true});
 try{

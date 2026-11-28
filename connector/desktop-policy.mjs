@@ -1,5 +1,12 @@
 // Explicit trusted public origins. No arbitrary URLs, credentials or private hosts.
-export const origins=Object.freeze(['https://example.org','https://www.grants.gov','https://www.globalgiving.org','https://www.ungm.org','https://www.minciencias.gov.co','https://minciencias.gov.co','https://www.undp.org']);
+const baseline=Object.freeze(['https://example.org','https://www.grants.gov','https://www.globalgiving.org','https://www.ungm.org','https://www.minciencias.gov.co','https://minciencias.gov.co','https://www.undp.org']);
+// Only locally enabled, explicitly reviewed public sites; never accept arbitrary hosts.
+const candidates=Object.freeze(['https://www.awesomefoundation.org','https://thepollinationproject.org','https://thepollinationproject.smapply.us','https://nlnet.nl','https://claude.com','https://opportunities.arki1.com','https://docs.google.com','https://co.linkedin.com']);
+const enabled=new Set();
+export let origins=Object.freeze([...baseline]);
+export function domainCatalog(){return candidates.map(origin=>({origin,enabled:enabled.has(origin)}))}
+export function enableDomain(origin){if(!candidates.includes(origin))throw Error('Site not in reviewed catalog');enabled.add(origin);origins=Object.freeze([...baseline,...enabled]);return domainCatalog()}
+export function restoreChildDomains(raw){if(!raw)return;const list=JSON.parse(raw);if(!Array.isArray(list)||list.length>candidates.length||list.some(x=>!candidates.includes(x)))throw Error('Invalid child domain list');for(const origin of list)enableDomain(origin)}
 export function readURL(raw){
  const u=new URL(raw);
  if(u.protocol!=='https:'||!origins.includes(u.origin)||u.username||u.password||u.search||u.hash)throw Error('URL not allowed: use an approved HTTPS origin without query or fragment');
