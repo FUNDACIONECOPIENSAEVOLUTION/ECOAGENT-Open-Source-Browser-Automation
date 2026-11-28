@@ -51,7 +51,7 @@ $('inspect').onclick=()=>run([{op:'inspect'}]);$('run').onclick=()=>{try{run(JSO
 async function bridge(path,method='GET',body){
  const r=await fetch('http://127.0.0.1:8793/direct'+path,{method,headers:{Authorization:'Bearer '+$('operatorKey').value,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok)throw Error(d.error||'Error de puente');return d;
 }
-async function loadJobs(){try{const d=await bridge('/v1/pending');$('jobs').replaceChildren();for(const j of d.jobs){
+async function loadJobs(){try{const d=await bridge('/v1/pending','POST',{});$('jobs').replaceChildren();for(const j of d.jobs){
  const item=document.createElement('div');item.className='item';const t=document.createElement('pre');t.textContent=JSON.stringify({origin:j.origin,steps:j.steps},null,2);item.append(t);
  const accept=document.createElement('button');accept.textContent='Revisar y ejecutar';accept.onclick=()=>executeJob(j);item.append(accept);
  const reject=document.createElement('button');reject.textContent='Rechazar';reject.onclick=async()=>{try{await bridge('/v1/jobs/'+j.id+'/reject','POST');await loadJobs()}catch(e){$('status').textContent=e.message}};item.append(reject);$('jobs').append(item)
