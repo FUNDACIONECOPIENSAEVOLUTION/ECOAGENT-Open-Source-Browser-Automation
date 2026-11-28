@@ -1,0 +1,19 @@
+import {randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
+import {validateJob} from '../bridge-protocol.mjs';
+// Read-only first integration. A local operator chooses the active tab and whether to share labels.
+export function createDirectQueue({clock=Date.now,ttl=300000,limit=20}={}){
+ const jobs=new Map();const key=randomBytes(32).toString('hex');
+ function clean(){for(const [id,j] of jobs)if(clock()>=j.expires)jobs.delete(id)}
+ function get(id){clean();const j=jobs.get(id);if(!j)throw Error('Job unavailable');return j}
+ function summary(j){return {id:j.id,origin:j.origin,status:j.status,expires:j.expires,result:j.result??null}}
+ return {
+  operatorKey:()=>key,
+  authenticate(value){const a=Buffer.from(typeof value==='string'?value:''),b=Buffer.from('Bearer '+key);return a.length===b.length&&timingSafeEqual(a,b)},
+  enqueue(origin){clean();const v=validateJob({origin,steps:[{op:'inspect'}]});if(new URL(v.origin).protocol!=='https:')throw Error('HTTPS required');if(jobs.size>=limit)throw Error('Queue full');const j={id:randomUUID(),...v,status:'pending',expires:clock()+ttl};jobs.set(j.id,j);return summary(j)},
+  pending(){clean();return [...jobs.values()].filter(j=>j.status==='pending').map(({id,origin,steps})=>({id,origin,steps}))},
+  status(id){return summary(get(id))},
+  claim(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='running';return {ok:true}},
+  reject(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='rejected';return {ok:true}},
+  finish(id,input){const j=get(id);if(j.status!=='running')throw Error('Not running');if(!['completed','failed','cancelled'].includes(input?.status)||!Array.isArray(input.results)||input.results.length>1)throw Error('Invalid result');const x=input.results[0];let result=[];if(x&&x.op==='inspect'&&Array.isArray(x.elements)){result=[{op:'inspect',elements:x.elements.slice(0,100).map(e=>({id:Number.isInteger(e.id)?e.id:-1,tag:String(e.tag||'').slice(0,20),type:String(e.type||'').slice(0,30),label:String(e.label||'').slice(0,160)}))}]}j.status=input.status;j.result=result;return {ok:true}}
+ };
+}
