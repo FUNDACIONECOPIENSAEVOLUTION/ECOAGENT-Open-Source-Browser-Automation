@@ -21,7 +21,7 @@ export function createLivePool({factory,onClose=()=>{},limit=4}){
  for(const operation of operations)pool[operation]=async(id,...args)=>{
   const browser=sessions.get(id);if(!browser)throw Error('Unknown live session');
   if(operation!=='preview')selected=id;
-  try{return await browser[operation](id,...args)}
+  try{if(['follow','clickLink','newTab'].includes(operation)&&typeof browser.externalLink==='function'){const url=await browser.externalLink(id,...args);if(url){const result=await pool.open(url);return {...result,sourceSession:id,externalNavigation:true,submitted:false}}}return await browser[operation](id,...args)}
   finally{if(!browser.current())remove(id)}
  };
  return pool;
