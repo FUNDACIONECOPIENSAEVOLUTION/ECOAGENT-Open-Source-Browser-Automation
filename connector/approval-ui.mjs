@@ -39,7 +39,7 @@ domainStatus();refresh();docs();queueStatus();activityStatus();manualStatus().th
    if(req.method==='OPTIONS')return send(204,{});
    if(!direct.authenticate(req.headers.authorization))return send(401,{error:'Authorization required'});
    try{
-    if(req.method==='GET'&&req.url==='/direct/v1/pending')return send(200,{jobs:direct.pending()});
+    if(['GET','POST'].includes(req.method)&&req.url==='/direct/v1/pending')return send(200,{jobs:direct.pending()});
     const m=/^\/direct\/v1\/jobs\/([a-f0-9-]{36})\/(claim|reject|finish)$/.exec(req.url);
     if(req.method!=='POST'||!m)return send(404,{error:'Not found'});
     if(m[2]==='claim')return send(200,direct.claim(m[1]));
