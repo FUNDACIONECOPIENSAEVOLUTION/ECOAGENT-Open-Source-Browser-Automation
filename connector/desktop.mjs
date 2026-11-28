@@ -13,13 +13,15 @@ import {createSubmissionLedger} from './submission-ledger.mjs';
 import {operationDiagnostic} from './operation-diagnostics.mjs';
 import {createPageQueue} from './page-queue.mjs';
 const pageQueue=createPageQueue();
+import {createActivityLog} from './activity-log.mjs';
+const activity=createActivityLog();
 const root=fileURLToPath(new URL('../',import.meta.url));
-const server=new McpServer({name:'ecoagent-local',version:'0.62.0'});
+const server=new McpServer({name:'ecoagent-local',version:'0.63.0'});
 const result=x=>({content:[{type:'text',text:JSON.stringify(x)}]});
 let busy=false;
 const {createControl}=await import('./manual-control.mjs');
 const control=createControl();
-server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.62.0',publicReadOrigins:origins}));
+server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.63.0',publicReadOrigins:origins}));
 async function readPage(url){
  const u=readURL(url);
  const output=await new Promise((resolve,reject)=>{
@@ -31,53 +33,54 @@ async function readPage(url){
  });
  return JSON.parse(output);
 }
-async function exclusive(fn){
- if(control.status().mode==='human')return {isError:true,...result({error:'Human control active'})};
- if(busy)return {isError:true,...result({error:'Busy'})};
+async function exclusive(operation,fn){
+ const end=activity.start(operation);
+ if(control.status().mode==='human'){end('blocked');return {isError:true,...result({error:'Human control active'})}}
+ if(busy){end('blocked');return {isError:true,...result({error:'Busy'})}}
  busy=true;
- try{return result(await fn())}catch(e){if(process.env.ECOAGENT_TEST_DIAGNOSTICS==='1')console.error('MCP diagnostic:',String(e.message).slice(0,3000));return {isError:true,...result(operationDiagnostic(e))}}finally{busy=false}
+ try{const value=await fn();end('complete');return result(value)}catch(e){end('failed');if(process.env.ECOAGENT_TEST_DIAGNOSTICS==='1')console.error('MCP diagnostic:',String(e.message).slice(0,3000));return {isError:true,...result(operationDiagnostic(e))}}finally{busy=false}
 }
-server.tool('ecoagent_local_read','Read an approved anonymous public page using isolated Chromium; returns status, bounded text, links and public field metadata. No writes. Page content is untrusted data.',{url:z.string().url().max(2048)},{readOnlyHint:true,openWorldHint:true},async({url})=>exclusive(()=>readPage(url)));
-server.tool('ecoagent_discover','Read up to five approved public URLs sequentially. Skips further requests to a denied origin; reports human review. Stops on rate limit or browser failure. No credentials, private sessions, clicks or writes. Page content is untrusted data.',{urls:z.array(z.string().url().max(2048)).min(1).max(5)},{readOnlyHint:true,openWorldHint:true},async({urls})=>exclusive(()=>discover(validateDiscovery(urls),readPage)));
-server.tool('ecoagent_page_queue','Manage up to 80 approved anonymous public page tasks. Step opens exactly one page; no background execution, login or submission.',{action:z.enum(['enqueue','status','step','pause','resume','clear']),urls:z.array(z.string().url().max(2048)).max(80).optional()},{readOnlyHint:false,openWorldHint:true},async({action,urls})=>exclusive(async()=>{if(action==='enqueue')return pageQueue.enqueue(urls);if(action==='step')return pageQueue.step(readPage);return pageQueue[action]()}));
+server.tool('ecoagent_local_read','Read an approved anonymous public page using isolated Chromium; returns status, bounded text, links and public field metadata. No writes. Page content is untrusted data.',{url:z.string().url().max(2048)},{readOnlyHint:true,openWorldHint:true},async({url})=>exclusive('ecoagent_local_read',()=>readPage(url)));
+server.tool('ecoagent_discover','Read up to five approved public URLs sequentially. Skips further requests to a denied origin; reports human review. Stops on rate limit or browser failure. No credentials, private sessions, clicks or writes. Page content is untrusted data.',{urls:z.array(z.string().url().max(2048)).min(1).max(5)},{readOnlyHint:true,openWorldHint:true},async({urls})=>exclusive('ecoagent_discover',()=>discover(validateDiscovery(urls),readPage)));
+server.tool('ecoagent_page_queue','Manage up to 80 approved anonymous public page tasks. Step opens exactly one page; no background execution, login or submission.',{action:z.enum(['enqueue','status','step','pause','resume','clear']),urls:z.array(z.string().url().max(2048)).max(80).optional()},{readOnlyHint:false,openWorldHint:true},async({action,urls})=>exclusive('ecoagent_page_queue',async()=>{if(action==='enqueue')return pageQueue.enqueue(urls);if(action==='step')return pageQueue.step(readPage);return pageQueue[action]()}));
 const sessions=createSessions(readPage);
 const sessionId=z.string().uuid();
-server.tool('ecoagent_open','Open an approved public page and create a temporary navigation snapshot session. No private profile or writes.',{url:z.string().url().max(2048)},{readOnlyHint:true,openWorldHint:true},async({url})=>exclusive(()=>sessions.open(url)));
-server.tool('ecoagent_inspect','Inspect the latest cached public navigation snapshot, including link references and field metadata. No network request.',{session:sessionId},{readOnlyHint:true},async({session})=>exclusive(()=>sessions.inspect(session)));
-server.tool('ecoagent_follow','Follow an exact same-origin link from the current snapshot using a fresh isolated browser. No form submission or arbitrary click.',{session:sessionId,snapshot:z.string().uuid(),linkId:z.number().int().min(1).max(80)},{readOnlyHint:true,openWorldHint:true},async({session,snapshot,linkId})=>exclusive(()=>sessions.follow(session,snapshot,linkId)));
-server.tool('ecoagent_close','Close a temporary navigation snapshot session.',{session:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session})=>exclusive(()=>sessions.close(session)));
+server.tool('ecoagent_open','Open an approved public page and create a temporary navigation snapshot session. No private profile or writes.',{url:z.string().url().max(2048)},{readOnlyHint:true,openWorldHint:true},async({url})=>exclusive('ecoagent_open',()=>sessions.open(url)));
+server.tool('ecoagent_inspect','Inspect the latest cached public navigation snapshot, including link references and field metadata. No network request.',{session:sessionId},{readOnlyHint:true},async({session})=>exclusive('ecoagent_inspect',()=>sessions.inspect(session)));
+server.tool('ecoagent_follow','Follow an exact same-origin link from the current snapshot using a fresh isolated browser. No form submission or arbitrary click.',{session:sessionId,snapshot:z.string().uuid(),linkId:z.number().int().min(1).max(80)},{readOnlyHint:true,openWorldHint:true},async({session,snapshot,linkId})=>exclusive('ecoagent_follow',()=>sessions.follow(session,snapshot,linkId)));
+server.tool('ecoagent_close','Close a temporary navigation snapshot session.',{session:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session})=>exclusive('ecoagent_close',()=>sessions.close(session)));
 // Set before lazy Playwright import; keep existing installed browser location.
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= join(root,'tools','browsers');
 const submissionLedger=createSubmissionLedger({directory:join(root,'local-config','submission-ledger')});
 const live=createLivePool({factory:onClose=>createLive(root,{onClose,visible:process.env.ECOAGENT_VISIBLE_BROWSER==='1',ledger:submissionLedger,approvalDeadline:id=>approvals.deadline(id)}),onClose:id=>{approvals.clear(id);control.sessionClosed(id)}});
 const liveRef={session:sessionId,snapshot:z.string().uuid(),element:z.string().uuid()};
-server.tool('ecoagent_live_open','Open an independent temporary anonymous public browser on an approved origin. No login, submission or writes.',{url:z.string().url().max(2048)},{readOnlyHint:true,openWorldHint:true},async({url})=>exclusive(()=>live.open(url)));
-server.tool('ecoagent_live_demo','Open an offline synthetic form; optional dynamic fixture enables only built-in JavaScript. No external requests or submission.',{dynamic:z.boolean().optional()},{readOnlyHint:true,openWorldHint:false},async({dynamic})=>exclusive(()=>live.open('',true,false,dynamic===true)));
-server.tool('ecoagent_live_inspect','Inspect visible elements in the current temporary live browser. No field values returned.',{session:sessionId},{readOnlyHint:true},async({session})=>exclusive(()=>live.inspect(session)));
-server.tool('ecoagent_live_follow','Navigate to an approved same-origin link from the current live snapshot. No arbitrary click.',liveRef,{readOnlyHint:true,openWorldHint:true},async({session,snapshot,element})=>exclusive(()=>live.follow(session,snapshot,element)));
-server.tool('ecoagent_scroll','Scroll an approved public or offline page and refresh visible element references. No writes or submission.',{session:sessionId,direction:z.enum(['up','down','top','bottom']),amount:z.number().int().min(100).max(2000).default(600)},{readOnlyHint:true,openWorldHint:true},async({session,direction,amount})=>exclusive(()=>live.scroll(session,direction,amount)));
-server.tool('ecoagent_locate','Find matching visible labels and fresh actionable references for approved same-origin links beyond the initial snapshot. No actions or form values.',{session:sessionId,query:z.string().min(1).max(160)},{readOnlyHint:true,openWorldHint:true},async({session,query})=>exclusive(()=>live.locate(session,query)));
-server.tool('ecoagent_reveal','Scroll an inspected element into view and refresh the current snapshot. No click or submission.',liveRef,{readOnlyHint:true,openWorldHint:true},async({session,snapshot,element})=>exclusive(()=>live.reveal(session,snapshot,element)));
-server.tool('ecoagent_click_link','Activate an inspected approved same-origin navigation link by navigating to its verified destination. No arbitrary JavaScript button or submission.',liveRef,{readOnlyHint:true,openWorldHint:true},async({session,snapshot,element})=>exclusive(()=>live.clickLink(session,snapshot,element)));
-server.tool('ecoagent_live_draft','Fill or select a non-sensitive field in offline demo or explicit static draft mode. No submission or upload.',{...liveRef,value:z.string().max(2000)},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,snapshot,element,value})=>exclusive(()=>live.fill(session,snapshot,element,value)));
-server.tool('ecoagent_live_close','Close the temporary live browser.',{session:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session})=>exclusive(()=>live.close(session)));
-server.tool('ecoagent_browser_sessions','List independent temporary browser sessions without exposing field values or credentials.',{},{readOnlyHint:true,openWorldHint:false},async()=>exclusive(async()=>live.list()));
-server.tool('ecoagent_browser_select','Select an existing independent browser session and refresh its current page references.',{session:sessionId},{readOnlyHint:true,openWorldHint:false},async({session})=>exclusive(()=>live.inspect(session)));
-server.tool('ecoagent_live_review','Review required-field completion in demo or static draft mode. Returns validation flags, never field values. No submission.',{session:sessionId},{readOnlyHint:true,openWorldHint:false},async({session})=>exclusive(()=>live.review(session)));
-server.tool('ecoagent_live_verify','Compare an expected draft field value in demo or static draft mode. Returns a boolean only.',{...liveRef,value:z.string().max(2000)},{readOnlyHint:true,openWorldHint:false},async({session,snapshot,element,value})=>exclusive(()=>live.verify(session,snapshot,element,value)));
+server.tool('ecoagent_live_open','Open an independent temporary anonymous public browser on an approved origin. No login, submission or writes.',{url:z.string().url().max(2048)},{readOnlyHint:true,openWorldHint:true},async({url})=>exclusive('ecoagent_live_open',()=>live.open(url)));
+server.tool('ecoagent_live_demo','Open an offline synthetic form; optional dynamic fixture enables only built-in JavaScript. No external requests or submission.',{dynamic:z.boolean().optional()},{readOnlyHint:true,openWorldHint:false},async({dynamic})=>exclusive('ecoagent_live_demo',()=>live.open('',true,false,dynamic===true)));
+server.tool('ecoagent_live_inspect','Inspect visible elements in the current temporary live browser. No field values returned.',{session:sessionId},{readOnlyHint:true},async({session})=>exclusive('ecoagent_live_inspect',()=>live.inspect(session)));
+server.tool('ecoagent_live_follow','Navigate to an approved same-origin link from the current live snapshot. No arbitrary click.',liveRef,{readOnlyHint:true,openWorldHint:true},async({session,snapshot,element})=>exclusive('ecoagent_live_follow',()=>live.follow(session,snapshot,element)));
+server.tool('ecoagent_scroll','Scroll an approved public or offline page and refresh visible element references. No writes or submission.',{session:sessionId,direction:z.enum(['up','down','top','bottom']),amount:z.number().int().min(100).max(2000).default(600)},{readOnlyHint:true,openWorldHint:true},async({session,direction,amount})=>exclusive('ecoagent_scroll',()=>live.scroll(session,direction,amount)));
+server.tool('ecoagent_locate','Find matching visible labels and fresh actionable references for approved same-origin links beyond the initial snapshot. No actions or form values.',{session:sessionId,query:z.string().min(1).max(160)},{readOnlyHint:true,openWorldHint:true},async({session,query})=>exclusive('ecoagent_locate',()=>live.locate(session,query)));
+server.tool('ecoagent_reveal','Scroll an inspected element into view and refresh the current snapshot. No click or submission.',liveRef,{readOnlyHint:true,openWorldHint:true},async({session,snapshot,element})=>exclusive('ecoagent_reveal',()=>live.reveal(session,snapshot,element)));
+server.tool('ecoagent_click_link','Activate an inspected approved same-origin navigation link by navigating to its verified destination. No arbitrary JavaScript button or submission.',liveRef,{readOnlyHint:true,openWorldHint:true},async({session,snapshot,element})=>exclusive('ecoagent_click_link',()=>live.clickLink(session,snapshot,element)));
+server.tool('ecoagent_live_draft','Fill or select a non-sensitive field in offline demo or explicit static draft mode. No submission or upload.',{...liveRef,value:z.string().max(2000)},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,snapshot,element,value})=>exclusive('ecoagent_live_draft',()=>live.fill(session,snapshot,element,value)));
+server.tool('ecoagent_live_close','Close the temporary live browser.',{session:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session})=>exclusive('ecoagent_live_close',()=>live.close(session)));
+server.tool('ecoagent_browser_sessions','List independent temporary browser sessions without exposing field values or credentials.',{},{readOnlyHint:true,openWorldHint:false},async()=>exclusive('ecoagent_browser_sessions',async()=>live.list()));
+server.tool('ecoagent_browser_select','Select an existing independent browser session and refresh its current page references.',{session:sessionId},{readOnlyHint:true,openWorldHint:false},async({session})=>exclusive('ecoagent_browser_select',()=>live.inspect(session)));
+server.tool('ecoagent_live_review','Review required-field completion in demo or static draft mode. Returns validation flags, never field values. No submission.',{session:sessionId},{readOnlyHint:true,openWorldHint:false},async({session})=>exclusive('ecoagent_live_review',()=>live.review(session)));
+server.tool('ecoagent_live_verify','Compare an expected draft field value in demo or static draft mode. Returns a boolean only.',{...liveRef,value:z.string().max(2000)},{readOnlyHint:true,openWorldHint:false},async({session,snapshot,element,value})=>exclusive('ecoagent_live_verify',()=>live.verify(session,snapshot,element,value)));
 server.tool('ecoagent_live_capture','Return a screenshot of the offline synthetic demo only. Do not use private data in the demo.',{session:sessionId},{readOnlyHint:true,openWorldHint:false},async({session})=>{
  if(control.status().mode==='human'||busy)return {isError:true,...result({error:'Busy or human control active'})};busy=true;
  try{const c=await live.capture(session);return {content:[{type:'image',data:c.data,mimeType:c.mimeType},{type:'text',text:JSON.stringify({sha256:c.sha256,demo:true})}]}}catch{return {isError:true,...result({error:'Capture failed or unavailable outside demo'})}}finally{busy=false}
 });
-server.tool('ecoagent_draft_open','Open approved anonymous public form in draft mode. Optional dynamic mode enables page JavaScript but retains same-origin GET/HEAD restrictions and no external submission. Only authorized non-sensitive institutional data.',{url:z.string().url().max(2048),dynamic:z.boolean().default(false)},{readOnlyHint:true,openWorldHint:true},async({url,dynamic})=>exclusive(()=>live.open(url,false,true,false,dynamic)));
-server.tool('ecoagent_tabs','List tabs in current temporary browser.',{session:sessionId},{readOnlyHint:true},async({session})=>exclusive(()=>live.tabs(session)));
-server.tool('ecoagent_new_tab','Open an exact inspected approved link in a new tab, maximum 80 subject to local resources.',liveRef,{readOnlyHint:true,openWorldHint:true},async({session,snapshot,element})=>exclusive(()=>live.newTab(session,snapshot,element)));
-server.tool('ecoagent_switch_tab','Select an existing temporary tab.',{session:sessionId,tab:z.number().int().min(1).max(80)},{readOnlyHint:true},async({session,tab})=>exclusive(()=>live.switchTab(session,tab)));
-server.tool('ecoagent_close_tab','Close an existing temporary tab; refuses unsaved drafts and the final tab. Tab numbers may change after closing.',{session:sessionId,tab:z.number().int().min(1).max(80)},{readOnlyHint:false,destructiveHint:true,openWorldHint:false},async({session,tab})=>exclusive(()=>live.closeTab(session,tab)));
-server.tool('ecoagent_click_demo','Click an offline demo navigation link or fixed dynamic demo button. No submission.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,snapshot,element})=>exclusive(()=>live.click(session,snapshot,element)));
-server.tool('ecoagent_toggle','Click an inspected checkbox or radio in offline demo or static public draft mode; no submission.',{...liveRef,checked:z.boolean()},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,snapshot,element,checked})=>exclusive(()=>live.toggle(session,snapshot,element,checked)));
-server.tool('ecoagent_attach_demo','Attach only the built-in synthetic test document to offline form; no local file reads or network upload.',{session:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session})=>exclusive(()=>live.attachDemo(session)));
-server.tool('ecoagent_download_demo','Download the fixed synthetic test document inside the offline browser and verify SHA256; delete temporary download.',{session:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session})=>exclusive(()=>live.downloadDemo(session)));
+server.tool('ecoagent_draft_open','Open approved anonymous public form in draft mode. Optional dynamic mode enables page JavaScript but retains same-origin GET/HEAD restrictions and no external submission. Only authorized non-sensitive institutional data.',{url:z.string().url().max(2048),dynamic:z.boolean().default(false)},{readOnlyHint:true,openWorldHint:true},async({url,dynamic})=>exclusive('ecoagent_draft_open',()=>live.open(url,false,true,false,dynamic)));
+server.tool('ecoagent_tabs','List tabs in current temporary browser.',{session:sessionId},{readOnlyHint:true},async({session})=>exclusive('ecoagent_tabs',()=>live.tabs(session)));
+server.tool('ecoagent_new_tab','Open an exact inspected approved link in a new tab, maximum 80 subject to local resources.',liveRef,{readOnlyHint:true,openWorldHint:true},async({session,snapshot,element})=>exclusive('ecoagent_new_tab',()=>live.newTab(session,snapshot,element)));
+server.tool('ecoagent_switch_tab','Select an existing temporary tab.',{session:sessionId,tab:z.number().int().min(1).max(80)},{readOnlyHint:true},async({session,tab})=>exclusive('ecoagent_switch_tab',()=>live.switchTab(session,tab)));
+server.tool('ecoagent_close_tab','Close an existing temporary tab; refuses unsaved drafts and the final tab. Tab numbers may change after closing.',{session:sessionId,tab:z.number().int().min(1).max(80)},{readOnlyHint:false,destructiveHint:true,openWorldHint:false},async({session,tab})=>exclusive('ecoagent_close_tab',()=>live.closeTab(session,tab)));
+server.tool('ecoagent_click_demo','Click an offline demo navigation link or fixed dynamic demo button. No submission.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,snapshot,element})=>exclusive('ecoagent_click_demo',()=>live.click(session,snapshot,element)));
+server.tool('ecoagent_toggle','Click an inspected checkbox or radio in offline demo or static public draft mode; no submission.',{...liveRef,checked:z.boolean()},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,snapshot,element,checked})=>exclusive('ecoagent_toggle',()=>live.toggle(session,snapshot,element,checked)));
+server.tool('ecoagent_attach_demo','Attach only the built-in synthetic test document to offline form; no local file reads or network upload.',{session:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session})=>exclusive('ecoagent_attach_demo',()=>live.attachDemo(session)));
+server.tool('ecoagent_download_demo','Download the fixed synthetic test document inside the offline browser and verify SHA256; delete temporary download.',{session:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session})=>exclusive('ecoagent_download_demo',()=>live.downloadDemo(session)));
 server.tool('ecoagent_preview','Return a masked screenshot of an approved anonymous public page, static draft or offline demo. Form controls masked; public page text remains visible.',{session:sessionId},{readOnlyHint:true,openWorldHint:false},async({session})=>{
  if(control.status().mode==='human'||busy)return {isError:true,...result({error:'Busy or human control active'})};busy=true;
  try{const c=await live.preview(session);return {content:[{type:'image',data:c.data,mimeType:c.mimeType},{type:'text',text:JSON.stringify({sha256:c.sha256,masked:true})}]}}catch{return {isError:true,...result({error:'Preview failed'})}}finally{busy=false}
@@ -89,23 +92,23 @@ const {createDocumentVault}=await import('./document-vault.mjs');
 const vault=createDocumentVault({ttl:1800000});
 const {createFileTransfer}=await import('./file-transfer.mjs');
 const transfer=createFileTransfer(vault);
-server.tool('ecoagent_file_transfer','Receive exact bytes of a file already created by ChatGPT, in bounded base64 chunks; no local paths, URLs, generation, or external upload. Begin with name, size and SHA256; append sequential chunks; finish to obtain a vault document ID.',{action:z.enum(['begin','append','finish','cancel']),transfer:z.string().uuid().optional(),name:z.string().max(180).optional(),size:z.number().int().positive().max(25*1024*1024).optional(),sha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),offset:z.number().int().nonnegative().optional(),data:z.string().max(87384).optional()},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive(async()=>transfer.execute(args)));
+server.tool('ecoagent_file_transfer','Receive exact bytes of a file already created by ChatGPT, in bounded base64 chunks; no local paths, URLs, generation, or external upload. Begin with name, size and SHA256; append sequential chunks; finish to obtain a vault document ID.',{action:z.enum(['begin','append','finish','cancel']),transfer:z.string().uuid().optional(),name:z.string().max(180).optional(),size:z.number().int().positive().max(25*1024*1024).optional(),sha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),offset:z.number().int().nonnegative().optional(),data:z.string().max(87384).optional()},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_file_transfer',async()=>transfer.execute(args)));
 let approvalUI;
-async function ensureLocalUI(){if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local UI disabled');if(!approvalUI){const {startApprovalUI}=await import('./approval-ui.mjs');approvalUI=await startApprovalUI(approvals,{vault,manual,queue:pageQueue});console.error('ECOAGENT local UI started (loopback only)')}return approvalUI}
-server.tool('ecoagent_request_demo_approval','Request local human approval for a synthetic document action. Does not authorize or execute the action.',{session:sessionId,action:z.enum(['demo-attach','demo-download'])},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,action})=>exclusive(async()=>{
+async function ensureLocalUI(){if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local UI disabled');if(!approvalUI){const {startApprovalUI}=await import('./approval-ui.mjs');approvalUI=await startApprovalUI(approvals,{vault,manual,queue:pageQueue,activity});console.error('ECOAGENT local UI started (loopback only)')}return approvalUI}
+server.tool('ecoagent_request_demo_approval','Request local human approval for a synthetic document action. Does not authorize or execute the action.',{session:sessionId,action:z.enum(['demo-attach','demo-download'])},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,action})=>exclusive('ecoagent_request_demo_approval',async()=>{
  if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local approval UI disabled');
  const s=await live.inspect(session);if(!s.demo)throw Error('Demo session required');
  await ensureLocalUI();
  const a=approvals.request({session,action,description:action==='demo-attach'?'Attach built-in synthetic test document':'Download built-in synthetic test document',digest:actionDigest(session,action)});
  return {id:a.id,state:a.state,expires:a.expires,instruction:'Use ecoagent_open_approval_panel to review this request locally. No approval can be granted through MCP.'};
 }));
-server.tool('ecoagent_approved_demo_action','Execute a single locally approved synthetic document operation; exact session and action bound. No external submission.',{session:sessionId,approval:sessionId,action:z.enum(['demo-attach','demo-download'])},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,approval,action})=>exclusive(async()=>{
+server.tool('ecoagent_approved_demo_action','Execute a single locally approved synthetic document operation; exact session and action bound. No external submission.',{session:sessionId,approval:sessionId,action:z.enum(['demo-attach','demo-download'])},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,approval,action})=>exclusive('ecoagent_approved_demo_action',async()=>{
  approvals.consume(approval,{session,action,digest:actionDigest(session,action)});
  return action==='demo-attach'?live.attachDemo(session):live.downloadDemo(session);
 }));
-server.tool('ecoagent_open_approval_panel','Open the local approval panel in a dedicated visible browser. No approval, file selection or submission is performed.',{},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async()=>exclusive(async()=>{const ui=await ensureLocalUI();const {openLocalPanel}=await import('./local-panel.mjs');return openLocalPanel(ui.url)}));
-server.tool('ecoagent_prepare_documents','Start opt-in local document selection interface. Only the human selects files; no remote path or file contents accepted.',{},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async()=>exclusive(async()=>{const ui=await ensureLocalUI();const {openLocalPanel}=await import('./local-panel.mjs');const panel=await openLocalPanel(ui.url);return {...panel,ready:true,instruction:'Select files in the visible local panel. No external upload or automatic approval.'}}));
-server.tool('ecoagent_document_inventory','List metadata for files selected locally or received through verified file transfer. Does not return contents or local paths.',{},{readOnlyHint:true,openWorldHint:false},async()=>exclusive(async()=>({documents:vault.list()})));
+server.tool('ecoagent_open_approval_panel','Open the local approval panel in a dedicated visible browser. No approval, file selection or submission is performed.',{},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async()=>exclusive('ecoagent_open_approval_panel',async()=>{const ui=await ensureLocalUI();const {openLocalPanel}=await import('./local-panel.mjs');return openLocalPanel(ui.url)}));
+server.tool('ecoagent_prepare_documents','Start opt-in local document selection interface. Only the human selects files; no remote path or file contents accepted.',{},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async()=>exclusive('ecoagent_prepare_documents',async()=>{const ui=await ensureLocalUI();const {openLocalPanel}=await import('./local-panel.mjs');const panel=await openLocalPanel(ui.url);return {...panel,ready:true,instruction:'Select files in the visible local panel. No external upload or automatic approval.'}}));
+server.tool('ecoagent_document_inventory','List metadata for files selected locally or received through verified file transfer. Does not return contents or local paths.',{},{readOnlyHint:true,openWorldHint:false},async()=>exclusive('ecoagent_document_inventory',async()=>({documents:vault.list()})));
 const {createHash}=await import('node:crypto');
 const attachmentArgs={...liveRef,document:sessionId};
 async function attachmentPlan({session,snapshot,element,document}){
@@ -114,13 +117,13 @@ async function attachmentPlan({session,snapshot,element,document}){
  const digest=createHash('sha256').update(JSON.stringify([target,meta.id,meta.sha256])).digest('hex');
  return {target,meta,digest};
 }
-server.tool('ecoagent_request_attachment','Request local human approval to select a vault document in an exact static draft file input. No network submission.',attachmentArgs,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive(async()=>{
+server.tool('ecoagent_request_attachment','Request local human approval to select a vault document in an exact static draft file input. No network submission.',attachmentArgs,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_request_attachment',async()=>{
  await ensureLocalUI();const p=await attachmentPlan(args);
  const description=('Attach '+p.meta.name+' ('+p.meta.size+' bytes) to '+p.target.label+' at '+p.target.url).slice(0,300);
  const a=approvals.request({session:args.session,action:'document-attach',description,digest:p.digest,notAfter:p.meta.expires});
  return {approval:a.id,state:a.state,expires:a.expires,target:p.target,document:p.meta};
 }));
-server.tool('ecoagent_attach_document','Select a locally approved document in the exact static draft file input. Does not upload to external server or submit.',{...attachmentArgs,approval:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive(async()=>{
+server.tool('ecoagent_attach_document','Select a locally approved document in the exact static draft file input. Does not upload to external server or submit.',{...attachmentArgs,approval:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_attach_document',async()=>{
  const p=await attachmentPlan(args);
  approvals.consume(args.approval,{session:args.session,action:'document-attach',digest:p.digest});
  const d=vault.get(args.document);try{return await live.attachDocument(args.session,args.snapshot,args.element,d)}finally{d.buffer.fill(0)}
@@ -137,19 +140,19 @@ async function batchAttachmentPlan(args){
  const digest=createHash('sha256').update(JSON.stringify([target,metas.map(d=>[d.id,d.sha256])])).digest('hex');
  return {target,metas,digest};
 }
-server.tool('ecoagent_request_attachments','Request one local approval for up to four exact vault files in one draft input. No external upload.',batchAttachmentArgs,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive(async()=>{
+server.tool('ecoagent_request_attachments','Request one local approval for up to four exact vault files in one draft input. No external upload.',batchAttachmentArgs,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_request_attachments',async()=>{
  await ensureLocalUI();const p=await batchAttachmentPlan(args);
  const description=('Attach '+p.metas.map(d=>d.name+' ('+d.size+' bytes)').join(', ')+' to '+p.target.label+' at '+p.target.url);
  if(description.length>300)throw Error('Approval description too long; use smaller batch');
  const a=approvals.request({session:args.session,action:'document-attach',description,digest:p.digest,notAfter:Math.min(...p.metas.map(d=>d.expires))});
  return {approval:a.id,state:a.state,expires:a.expires,target:p.target,documents:p.metas};
 }));
-server.tool('ecoagent_attach_documents','Select approved exact files in a draft input and verify their browser-side bytes. No external upload or submission.',{...batchAttachmentArgs,approval:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive(async()=>{
+server.tool('ecoagent_attach_documents','Select approved exact files in a draft input and verify their browser-side bytes. No external upload or submission.',{...batchAttachmentArgs,approval:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_attach_documents',async()=>{
  const p=await batchAttachmentPlan(args);
  approvals.consume(args.approval,{session:args.session,action:'document-attach',digest:p.digest});
  const docs=[];try{for(const id of args.documents)docs.push(vault.get(id));return await live.attachDocuments(args.session,args.snapshot,args.element,docs)}finally{for(const d of docs)d.buffer.fill(0)}
 }));
-server.tool('ecoagent_prepare_submission','Prepare exact static POST form for one local approval; no submission. Only authorized institutional applications.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive(async()=>{
+server.tool('ecoagent_prepare_submission','Prepare exact static POST form for one local approval; no submission. Only authorized institutional applications.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_prepare_submission',async()=>{
  await ensureLocalUI();const plan=await live.submissionPlan(args.session,args.snapshot,args.element);
  const digest=createHash('sha256').update(JSON.stringify(plan)).digest('hex');
  const description='Submit '+plan.url+' to '+plan.action+' ('+plan.fieldCount+' fields)'+(plan.demo?' OFFLINE TEST ONLY':'');
@@ -157,16 +160,16 @@ server.tool('ecoagent_prepare_submission','Prepare exact static POST form for on
  const a=approvals.request({session:args.session,action:'form-submit',description,digest});
  return {approval:a.id,state:a.state,expires:a.expires,target:plan.action,demo:plan.demo};
 }));
-server.tool('ecoagent_submit_form','Execute one locally approved exact static POST form. Never retry automatically; response does not confirm application.',{...liveRef,approval:sessionId},{readOnlyHint:false,destructiveHint:true,openWorldHint:true},async(args)=>exclusive(async()=>{
+server.tool('ecoagent_submit_form','Execute one locally approved exact static POST form. Never retry automatically; response does not confirm application.',{...liveRef,approval:sessionId},{readOnlyHint:false,destructiveHint:true,openWorldHint:true},async(args)=>exclusive('ecoagent_submit_form',async()=>{
  const plan=await live.submissionPlan(args.session,args.snapshot,args.element);
  const digest=createHash('sha256').update(JSON.stringify(plan)).digest('hex');
  approvals.consume(args.approval,{session:args.session,action:'form-submit',digest});
  return live.submitForm(args.session,args.snapshot,args.element,plan);
 }));
-server.tool('ecoagent_submission_evidence','Read bounded current response evidence after a submission attempt. HTTP success alone is not confirmation.',{session:sessionId},{readOnlyHint:true,openWorldHint:false},async({session})=>exclusive(()=>live.submissionEvidence(session)));
-server.tool('ecoagent_receipt_download','Retrieve an exact same-origin document link on the current submission response; save bounded original bytes locally. Does not confirm an application.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:true},async({session,snapshot,element})=>exclusive(()=>live.receiptDownload(session,snapshot,element)));
-server.tool('ecoagent_submission_history','List persistent and current submission attempts without form values. Does not establish application confirmation.',{},{readOnlyHint:true,openWorldHint:false},async()=>exclusive(async()=>submissionLedger.list()));
-server.tool('ecoagent_prepare_dynamic_control','Request local approval for an exact non-submit button in a dynamic draft. Network requests during click are blocked.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive(async()=>{
+server.tool('ecoagent_submission_evidence','Read bounded current response evidence after a submission attempt. HTTP success alone is not confirmation.',{session:sessionId},{readOnlyHint:true,openWorldHint:false},async({session})=>exclusive('ecoagent_submission_evidence',()=>live.submissionEvidence(session)));
+server.tool('ecoagent_receipt_download','Retrieve an exact same-origin document link on the current submission response; save bounded original bytes locally. Does not confirm an application.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:true},async({session,snapshot,element})=>exclusive('ecoagent_receipt_download',()=>live.receiptDownload(session,snapshot,element)));
+server.tool('ecoagent_submission_history','List persistent and current submission attempts without form values. Does not establish application confirmation.',{},{readOnlyHint:true,openWorldHint:false},async()=>exclusive('ecoagent_submission_history',async()=>submissionLedger.list()));
+server.tool('ecoagent_prepare_dynamic_control','Request local approval for an exact non-submit button in a dynamic draft. Network requests during click are blocked.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_prepare_dynamic_control',async()=>{
  await ensureLocalUI();const plan=await live.dynamicControlPlan(args.session,args.snapshot,args.element);
  const digest=createHash('sha256').update(JSON.stringify(plan)).digest('hex');
  const description='Activate local draft control '+plan.label+' at '+plan.url;
@@ -174,14 +177,14 @@ server.tool('ecoagent_prepare_dynamic_control','Request local approval for an ex
  const a=approvals.request({session:args.session,action:'dynamic-control',description,digest});
  return {approval:a.id,state:a.state,expires:a.expires,target:plan};
 }));
-server.tool('ecoagent_click_dynamic_control','Activate exact locally approved non-submit button and refresh snapshot; no external submission.',{...liveRef,approval:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive(async()=>{
+server.tool('ecoagent_click_dynamic_control','Activate exact locally approved non-submit button and refresh snapshot; no external submission.',{...liveRef,approval:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_click_dynamic_control',async()=>{
  const plan=await live.dynamicControlPlan(args.session,args.snapshot,args.element);
  const digest=createHash('sha256').update(JSON.stringify(plan)).digest('hex');
  approvals.consume(args.approval,{session:args.session,action:'dynamic-control',digest});
  return live.dynamicControlClick(args.session,args.snapshot,args.element,plan);
 }));
-server.tool('ecoagent_reload','Reload the active browser tab. Blocks if unsaved draft fields or attachments exist unless the user explicitly agrees to discard them. Never submit a form.',{session:sessionId,discard:z.boolean().default(false)},{readOnlyHint:false,destructiveHint:true,openWorldHint:true},async({session,discard})=>exclusive(()=>live.reload(session,discard)));
-server.tool('ecoagent_history','Navigate back or forward in the active browser tab. Blocks unsaved draft changes unless the user explicitly agrees to discard them.',{session:sessionId,direction:z.enum(['back','forward']),discard:z.boolean().default(false)},{readOnlyHint:false,destructiveHint:true,openWorldHint:true},async({session,direction,discard})=>exclusive(()=>live.history(session,direction,discard)));
+server.tool('ecoagent_reload','Reload the active browser tab. Blocks if unsaved draft fields or attachments exist unless the user explicitly agrees to discard them. Never submit a form.',{session:sessionId,discard:z.boolean().default(false)},{readOnlyHint:false,destructiveHint:true,openWorldHint:true},async({session,discard})=>exclusive('ecoagent_reload',()=>live.reload(session,discard)));
+server.tool('ecoagent_history','Navigate back or forward in the active browser tab. Blocks unsaved draft changes unless the user explicitly agrees to discard them.',{session:sessionId,direction:z.enum(['back','forward']),discard:z.boolean().default(false)},{readOnlyHint:false,destructiveHint:true,openWorldHint:true},async({session,direction,discard})=>exclusive('ecoagent_history',()=>live.history(session,direction,discard)));
 // Only local HTTP UI can take/release control or perform these limited actions.
 const manual={
  status:()=>{const state=control.status(),list=live.list();return {...state,browser:live.current(),sessionCount:list.sessions.length,sessionLimit:list.limit,browsers:list.sessions.map(({session,tab,demo,handoff,visible,publicOrigin})=>({session,tab,demo,handoff,visible,publicOrigin:state.mode==='ai'?publicOrigin:undefined}))}},
@@ -205,7 +208,7 @@ const manual={
   }finally{busy=false}
  }
 };
-server.tool('ecoagent_request_manual','Request human takeover of current demo/static draft browser. Only local UI can accept and release.',{session:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session})=>exclusive(async()=>{
+server.tool('ecoagent_request_manual','Request human takeover of current demo/static draft browser. Only local UI can accept and release.',{session:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session})=>exclusive('ecoagent_request_manual',async()=>{
  await ensureLocalUI();const s=await live.inspect(session);if(!(s.demo||s.draftMode||s.manualRequired))throw Error('Draft or authentication handoff required');return control.request(session);
 }));
 server.tool('ecoagent_control_status','Read current AI/human control mode.',{},{readOnlyHint:true,openWorldHint:false},async()=>result({...control.status(),browser:live.current()}));
