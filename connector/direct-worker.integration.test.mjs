@@ -31,7 +31,7 @@ test('worker activation, pending open, foreground guard and persistent activatio
  const body=source.replace(/^import[^\n]*\n/,'');
  const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
  const run=new AsyncFunction('chrome','fetch','crypto','allowedOrigins','scrollJob','openJob','inspectJob','visibleWorkTab',body+'\nreturn {tick};');
- const worker=await run(chrome,fetch,webcrypto,allowedOrigins,scrollJob,openJob,visibleWorkTab);
+ const worker=await run(chrome,fetch,webcrypto,allowedOrigins,scrollJob,openJob,inspectJob,visibleWorkTab);
  const send=(type,extra={})=>new Promise(resolve=>handlers.message({type,...extra},{id:'fixture',url:'chrome-extension://fixture/popup.html'},resolve));
  assert.equal((await send('auto-scroll-status')).enabled,false);
  assert.equal((await send('auto-scroll-start',{tabId:1,origin})).ok,true);
