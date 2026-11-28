@@ -52,6 +52,13 @@ test('worker activation, pending open, foreground guard and persistent activatio
  const scroll=queue.enqueue(origin,'down');await worker.tick();assert.equal(queue.status(scroll.id).status,'pending');await send('auto-scroll-stop');await worker.tick();assert.equal(created,2);
  expectedUrl='https://www.undp.org/es/colombia';const cross=queue.open(expectedUrl);assert.equal((await send('auto-scroll-start',{tabId:1,origin,backgroundOpen:true})).ok,true);await worker.tick();assert.equal(queue.status(cross.id).status,'pending');await send('auto-scroll-stop');assert.equal((await send('auto-scroll-start',{tabId:1,origin,backgroundOpen:true,multiOrigin:true})).ok,true);await worker.tick();assert.equal(queue.status(cross.id).status,'completed');assert.equal(created,3);assert.equal((await send('auto-scroll-status')).multiOrigin,true);await send('auto-scroll-stop');
  assert.equal((await send('auto-scroll-start',{tabId:1,origin,backgroundOpen:true,inspectPublic:true})).ok,true);const inspection=queue.enqueue(origin);await worker.tick();assert.equal(queue.status(inspection.id).status,'completed');assert.equal(queue.status(inspection.id).result[0].elements[0].label,'Control button');await send('auto-scroll-stop');
+ // Drain a limited group of background opens in a single authorized poll.
+ expectedUrl=origin+'/work';expectedActive=false;focused=false;
+ assert.equal((await send('auto-scroll-start',{tabId:1,origin,backgroundOpen:true})).ok,true);
+ const burst=Array.from({length:6},()=>queue.open(expectedUrl));const before=created;
+ await worker.tick();assert.equal(created-before,5);assert.equal(burst.filter(j=>queue.status(j.id).status==='completed').length,5);
+ await worker.tick();assert.equal(created-before,6);assert.equal(queue.status(burst[5].id).status,'completed');
+ await send('auto-scroll-stop');
  failAlarm=true;assert.equal((await send('auto-scroll-start',{tabId:1,origin})).code,'activation_alarm');
  const status=await send('auto-scroll-status');assert.equal(status.enabled,false);assert.equal(status.activationError,'activation_alarm');
  assert.equal((await send('auto-scroll-status')).activationError,'activation_alarm');
