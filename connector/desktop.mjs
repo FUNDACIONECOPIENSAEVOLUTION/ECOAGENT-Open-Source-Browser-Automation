@@ -4,7 +4,7 @@ import {z} from 'zod';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
-import {origins,readURL} from './desktop-policy.mjs';
+import {origins,readURL,domainCatalog,enableDomain} from './desktop-policy.mjs';
 import {discover,validateDiscovery} from './desktop-discovery.mjs';
 import {createSessions} from './desktop-sessions.mjs';
 import {createLive} from './desktop-live.mjs';
@@ -16,16 +16,16 @@ const pageQueue=createPageQueue();
 import {createActivityLog} from './activity-log.mjs';
 const activity=createActivityLog();
 const root=fileURLToPath(new URL('../',import.meta.url));
-const server=new McpServer({name:'ecoagent-local',version:'0.63.0'});
+const server=new McpServer({name:'ecoagent-local',version:'0.64.0'});
 const result=x=>({content:[{type:'text',text:JSON.stringify(x)}]});
 let busy=false;
 const {createControl}=await import('./manual-control.mjs');
 const control=createControl();
-server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.63.0',publicReadOrigins:origins}));
+server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.64.0',publicReadOrigins:origins}));
 async function readPage(url){
  const u=readURL(url);
  const output=await new Promise((resolve,reject)=>{
- const child=spawn(process.execPath,[join(root,'connector','local-read.mjs'),u.href],{cwd:root,windowsHide:true,env:{...Object.fromEntries(Object.entries(process.env).filter(([k])=>!/(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)/i.test(k))),PLAYWRIGHT_BROWSERS_PATH:process.env.PLAYWRIGHT_BROWSERS_PATH||join(root,'tools','browsers')},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,[join(root,'connector','local-read.mjs'),u.href],{cwd:root,windowsHide:true,env:{...Object.fromEntries(Object.entries(process.env).filter(([k])=>!/(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)/i.test(k))),ECOAGENT_CHILD_APPROVED_DOMAINS:JSON.stringify(domainCatalog().filter(x=>x.enabled).map(x=>x.origin)),PLAYWRIGHT_BROWSERS_PATH:process.env.PLAYWRIGHT_BROWSERS_PATH||join(root,'tools','browsers')},stdio:['ignore','pipe','pipe']});
  let out='',done=false;const timer=setTimeout(()=>{child.kill();finish(Error('Browser timed out'))},35000);
  function finish(err,value){if(done)return;done=true;clearTimeout(timer);err?reject(err):resolve(value)}
  child.stdout.on('data',c=>{out+=c.toString();if(out.length>131072){child.kill();finish(Error('Result too large'))}});
@@ -94,7 +94,7 @@ const {createFileTransfer}=await import('./file-transfer.mjs');
 const transfer=createFileTransfer(vault);
 server.tool('ecoagent_file_transfer','Receive exact bytes of a file already created by ChatGPT, in bounded base64 chunks; no local paths, URLs, generation, or external upload. Begin with name, size and SHA256; append sequential chunks; finish to obtain a vault document ID.',{action:z.enum(['begin','append','finish','cancel']),transfer:z.string().uuid().optional(),name:z.string().max(180).optional(),size:z.number().int().positive().max(25*1024*1024).optional(),sha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),offset:z.number().int().nonnegative().optional(),data:z.string().max(87384).optional()},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_file_transfer',async()=>transfer.execute(args)));
 let approvalUI;
-async function ensureLocalUI(){if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local UI disabled');if(!approvalUI){const {startApprovalUI}=await import('./approval-ui.mjs');approvalUI=await startApprovalUI(approvals,{vault,manual,queue:pageQueue,activity});console.error('ECOAGENT local UI started (loopback only)')}return approvalUI}
+async function ensureLocalUI(){if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local UI disabled');if(!approvalUI){const {startApprovalUI}=await import('./approval-ui.mjs');approvalUI=await startApprovalUI(approvals,{vault,manual,queue:pageQueue,activity,domains:{list:domainCatalog,enable:origin=>{if(busy||control.status().mode==='human')throw Error('Browser busy');return enableDomain(origin)}}});console.error('ECOAGENT local UI started (loopback only)')}return approvalUI}
 server.tool('ecoagent_request_demo_approval','Request local human approval for a synthetic document action. Does not authorize or execute the action.',{session:sessionId,action:z.enum(['demo-attach','demo-download'])},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,action})=>exclusive('ecoagent_request_demo_approval',async()=>{
  if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local approval UI disabled');
  const s=await live.inspect(session);if(!s.demo)throw Error('Demo session required');
