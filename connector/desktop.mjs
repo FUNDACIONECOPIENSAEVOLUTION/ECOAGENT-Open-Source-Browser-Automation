@@ -14,15 +14,17 @@ import {createSubmissionLedger} from './submission-ledger.mjs';
 import {operationDiagnostic} from './operation-diagnostics.mjs';
 import {createPageQueue} from './page-queue.mjs';
 const pageQueue=createPageQueue();
+import {createDirectQueue} from './direct-queue.mjs';
+const direct=createDirectQueue();
 import {createActivityLog} from './activity-log.mjs';
 const activity=createActivityLog();
 const root=fileURLToPath(new URL('../',import.meta.url));
-const server=new McpServer({name:'ecoagent-local',version:'0.66.0'});
+const server=new McpServer({name:'ecoagent-local',version:'0.67.0'});
 const result=x=>({content:[{type:'text',text:JSON.stringify(x)}]});
 let busy=false;
 const {createControl}=await import('./manual-control.mjs');
 const control=createControl();
-server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.66.0',browserEngine:browserEngineName(),alternativeBrowserEngine:'chromium',publicReadOrigins:origins}));
+server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.67.0',browserEngine:browserEngineName(),alternativeBrowserEngine:'chromium',publicReadOrigins:origins}));
 async function readPage(url){
  const u=readURL(url);
  const output=await new Promise((resolve,reject)=>{
@@ -95,7 +97,7 @@ const {createFileTransfer}=await import('./file-transfer.mjs');
 const transfer=createFileTransfer(vault);
 server.tool('ecoagent_file_transfer','Receive exact bytes of a file already created by ChatGPT, in bounded base64 chunks; no local paths, URLs, generation, or external upload. Begin with name, size and SHA256; append sequential chunks; finish to obtain a vault document ID.',{action:z.enum(['begin','append','finish','cancel']),transfer:z.string().uuid().optional(),name:z.string().max(180).optional(),size:z.number().int().positive().max(25*1024*1024).optional(),sha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),offset:z.number().int().nonnegative().optional(),data:z.string().max(87384).optional()},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_file_transfer',async()=>transfer.execute(args)));
 let approvalUI;
-async function ensureLocalUI(){if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local UI disabled');if(!approvalUI){const {startApprovalUI}=await import('./approval-ui.mjs');approvalUI=await startApprovalUI(approvals,{vault,manual,queue:pageQueue,activity,domains:{list:domainCatalog,enable:origin=>{if(busy||control.status().mode==='human')throw Error('Browser busy');return enableDomain(origin)}}});console.error('ECOAGENT local UI started (loopback only)')}return approvalUI}
+async function ensureLocalUI(){if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local UI disabled');if(!approvalUI){const {startApprovalUI}=await import('./approval-ui.mjs');approvalUI=await startApprovalUI(approvals,{vault,manual,queue:pageQueue,activity,direct,domains:{list:domainCatalog,enable:origin=>{if(busy||control.status().mode==='human')throw Error('Browser busy');return enableDomain(origin)}}});console.error('ECOAGENT local UI started (loopback only)')}return approvalUI}
 server.tool('ecoagent_request_demo_approval','Request local human approval for a synthetic document action. Does not authorize or execute the action.',{session:sessionId,action:z.enum(['demo-attach','demo-download'])},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,action})=>exclusive('ecoagent_request_demo_approval',async()=>{
  if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local approval UI disabled');
  const s=await live.inspect(session);if(!s.demo)throw Error('Demo session required');
@@ -213,4 +215,6 @@ server.tool('ecoagent_request_manual','Request human takeover of current demo/st
  await ensureLocalUI();const s=await live.inspect(session);if(!(s.demo||s.draftMode||s.manualRequired))throw Error('Draft or authentication handoff required');return control.request(session);
 }));
 server.tool('ecoagent_control_status','Read current AI/human control mode.',{},{readOnlyHint:true,openWorldHint:false},async()=>result({...control.status(),browser:live.current()}));
+server.tool('ecoagent_direct_inspect','Queue a read-only inspection of one HTTPS origin in the locally authorized Chrome tab. Local extension operator must approve and explicitly share metadata. No credentials or mutations.',{origin:z.string().url().max(512)},{readOnlyHint:false,openWorldHint:false},async({origin})=>exclusive('ecoagent_direct_inspect',async()=>{await ensureLocalUI();return direct.enqueue(origin)}));
+server.tool('ecoagent_direct_status','Check an existing Chrome Direct inspection request; no automatic execution.',{job:sessionId},{readOnlyHint:true,openWorldHint:false},async({job})=>exclusive('ecoagent_direct_status',async()=>direct.status(job)));
 await server.connect(new StdioServerTransport());
