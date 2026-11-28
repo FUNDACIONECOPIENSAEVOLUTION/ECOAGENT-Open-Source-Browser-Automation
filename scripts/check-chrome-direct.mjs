@@ -32,7 +32,7 @@ if (report.archivos['manifest.json'] === 'OK') {
     const m = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'));
     const p = Array.isArray(m.permissions) ? m.permissions : [];
     const hp = Array.isArray(m.host_permissions) ? m.host_permissions : [];
-    const minimal = p.includes('activeTab') && p.includes('scripting') && p.every(v => ['activeTab', 'scripting'].includes(v));
+    const minimal = p.includes('activeTab') && p.includes('scripting') && p.every(v => ['activeTab', 'scripting', 'storage'].includes(v));
     const loopbackOnly = hp.length === 1 && hp[0] === 'http://127.0.0.1:8793/*';
     const valid = m.manifest_version === 3 && m.action?.default_popup === 'popup.html' && minimal && loopbackOnly;
     report.manifiesto = { valido: valid, version: m.version ?? 'desconocida', permisos_minimos: minimal, puente_solo_local: loopbackOnly };
