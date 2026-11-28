@@ -14,12 +14,12 @@ import {operationDiagnostic} from './operation-diagnostics.mjs';
 import {createPageQueue} from './page-queue.mjs';
 const pageQueue=createPageQueue();
 const root=fileURLToPath(new URL('../',import.meta.url));
-const server=new McpServer({name:'ecoagent-local',version:'0.61.0'});
+const server=new McpServer({name:'ecoagent-local',version:'0.62.0'});
 const result=x=>({content:[{type:'text',text:JSON.stringify(x)}]});
 let busy=false;
 const {createControl}=await import('./manual-control.mjs');
 const control=createControl();
-server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.61.0',publicReadOrigins:origins}));
+server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.62.0',publicReadOrigins:origins}));
 async function readPage(url){
  const u=readURL(url);
  const output=await new Promise((resolve,reject)=>{
@@ -184,8 +184,8 @@ server.tool('ecoagent_reload','Reload the active browser tab. Blocks if unsaved 
 server.tool('ecoagent_history','Navigate back or forward in the active browser tab. Blocks unsaved draft changes unless the user explicitly agrees to discard them.',{session:sessionId,direction:z.enum(['back','forward']),discard:z.boolean().default(false)},{readOnlyHint:false,destructiveHint:true,openWorldHint:true},async({session,direction,discard})=>exclusive(()=>live.history(session,direction,discard)));
 // Only local HTTP UI can take/release control or perform these limited actions.
 const manual={
- status:()=>({...control.status(),browser:live.current(),sessionCount:live.list().sessions.length,sessionLimit:live.list().limit}),
- async observe(){if(control.status().mode==='human')return {available:false};if(busy)return {busy:true};const s=live.current();if(!s)return {available:false};busy=true;try{return {available:true,session:s.session,...await live.preview(s.session)}}finally{busy=false}},
+ status:()=>{const state=control.status(),list=live.list();return {...state,browser:live.current(),sessionCount:list.sessions.length,sessionLimit:list.limit,browsers:list.sessions.map(({session,tab,demo,handoff,visible,publicOrigin})=>({session,tab,demo,handoff,visible,publicOrigin:state.mode==='ai'?publicOrigin:undefined}))}},
+ async observe(id){if(control.status().mode==='human')return {available:false};if(busy)return {busy:true};const s=id?live.list().sessions.find(x=>x.session===id):live.current();if(!s)return {available:false};busy=true;try{return {available:true,session:s.session,...await live.preview(s.session)}}finally{busy=false}},
  async execute(action,args={}){
   if(busy)throw Error('Browser busy');busy=true;
   try{
