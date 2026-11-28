@@ -7,3 +7,6 @@ export function scrollJob(job,scope){
 
 // Never operate a hidden tab or an unfocused/minimized window in visible mode.
 export function visibleWorkTab(scope,tab,window){try{return !!scope&&tab?.id===scope.tabId&&tab.active===true&&new URL(tab.url).origin===scope.origin&&window?.id===tab.windowId&&window.focused===true&&window.state!=='minimized'}catch{return false}}
+
+// New tab only: never replace a user's existing form or repeat a POST.
+export function openJob(job,scope){try{if(!scope||!allowedOrigins.includes(scope.origin)||!Number.isInteger(scope.tabId)||job?.origin!==scope.origin||!Array.isArray(job.steps)||job.steps.length!==1||! /^[a-f0-9-]{36}$/.test(job.id||''))return null;const step=job.steps[0];if(step.op!=='open'||typeof step.url!=='string'||step.url.length>2048)return null;const u=new URL(step.url);if(u.protocol!=='https:'||u.origin!==scope.origin||u.username||u.password||u.search||u.hash)return null;return {id:job.id,op:'open',url:u.href}}catch{return null}}
