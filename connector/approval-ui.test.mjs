@@ -26,13 +26,13 @@ test('loopback document ingestion and explicit approval boundaries',async()=>{
  }finally{await ui.close()}
 });
 
-test('manual endpoint requires same-origin POST and renders checkbox uncheck control',async()=>{
+test('manual endpoint requires same-origin POST and renders control buttons',async()=>{
  const approvals=createApprovals();const calls=[];
  const manual={status:()=>({mode:'human',session:'fixture',requested:false}),execute:async(action,args)=>{calls.push({action,args});return {ok:true}}};
  const ui=await startApprovalUI(approvals,{port:0,manual});
  try{
   const origin=new URL(ui.url).origin;
-  const html=await (await fetch(ui.url)).text();assert.match(html,/Desmarcar/);
+  const html=await (await fetch(ui.url)).text();assert.match(html,/ECOAGENT STUDIO/);assert.match(html,/id="observe" checked/);assert.match(html,/id="preview"/);assert.match(html,/Devolver control/);
   const status=await fetch(ui.url+'/manual/status');assert.equal(status.status,200);
   assert.equal((await status.json()).mode,'human');
   const post={method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({action:'inspect',args:{}})};
