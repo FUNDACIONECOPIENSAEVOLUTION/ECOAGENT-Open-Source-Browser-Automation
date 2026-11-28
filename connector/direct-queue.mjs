@@ -12,6 +12,7 @@ export function createDirectQueue({clock=Date.now,ttl=300000,limit=20}={}){
   authenticate(value){const a=Buffer.from(typeof value==='string'?value:''),b=Buffer.from('Bearer '+key);return a.length===b.length&&timingSafeEqual(a,b)},
   enqueue(origin,direction){clean();const v=validateJob({origin,steps:[{op:'inspect'}]});if(direction!==undefined){if(!['up','down'].includes(direction))throw Error('Invalid scroll direction');v.steps=[{op:'scroll',direction}];}if(new URL(v.origin).protocol!=='https:')throw Error('HTTPS required');if(jobs.size>=limit)throw Error('Queue full');const j={id:randomUUID(),...v,status:'pending',expires:clock()+ttl};jobs.set(j.id,j);return summary(j)},
   open(url){clean();const u=readURL(url);if(jobs.size>=limit)throw Error('Queue full');const j={id:randomUUID(),origin:u.origin,steps:[{op:'open',url:u.href}],status:'pending',expires:clock()+ttl};jobs.set(j.id,j);return summary(j)},
+  activity(){clean();return [...jobs.values()].reverse().map(j=>({id:j.id,origin:j.origin,operation:j.steps[0].op,status:j.status,expires:j.expires}))},
   pending(){clean();return [...jobs.values()].filter(j=>j.status==='pending').map(({id,origin,steps})=>({id,origin,steps}))},
   status(id){return summary(get(id))},
   claim(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='running';return {ok:true}},
