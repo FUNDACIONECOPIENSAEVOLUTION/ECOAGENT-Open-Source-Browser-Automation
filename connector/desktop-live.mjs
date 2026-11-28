@@ -134,6 +134,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
    const forms=await s.page.locator('form').evaluateAll(nodes=>nodes.filter(f=>f.querySelector('input[type=password],input[autocomplete=one-time-code]')).map(f=>({action:f.action,method:f.method,target:f.target,override:!!f.querySelector('[formaction],[formmethod],[formtarget]')})));
    if(forms.length!==1)throw new StaleReferenceError('One native authentication form required');
    const endpoint=authEndpoint(forms[0],s.origin);
+   s.authenticatedPreviewBlocked=true;
    s.humanAuth={permit:createPostPermit(endpoint),expires:Date.now()+120000};
   }
   s.handoff=true;await s.page.bringToFront();return {humanReady:true,authenticationPermit:!!s.humanAuth};
@@ -380,13 +381,13 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
    return {demo:true,downloaded:true,name:d.suggestedFilename(),size,sha256};
   }finally{await d.delete().catch(()=>{});await s.page.locator('#ecoagent-demo-download').first().evaluate(e=>e.remove()).catch(()=>{})}
  }),
- preview:(id)=>run(id,async s=>{
-  if(s.status!==200)throw new StaleReferenceError('Page unavailable');
+ preview:async(id)=>{const s=lookup(id);
+  if(s.status!==200||s.handoff||s.humanAuth||s.authenticatedPreviewBlocked)throw new StaleReferenceError('Page unavailable');
   await assertSafePage(s);
   const bytes=await s.page.screenshot({type:'jpeg',quality:50,timeout:5000,mask:[s.page.locator('input,textarea,select,[contenteditable],iframe,[role=textbox]')],maskColor:'#777777'});
   if(bytes.length>512000)throw Error('Preview too large');
   return {data:bytes.toString('base64'),mimeType:'image/jpeg',sha256:createHash('sha256').update(bytes).digest('hex')};
- }),
+ },
  review:(id)=>run(id,async s=>{
   if(!(s.demo||s.draftMode))throw Error('Draft mode required');
   const fields=await s.page.locator('input,textarea,select').evaluateAll((nodes,dynamic)=>nodes.filter(e=>!e.disabled&&e.type!=='hidden'&&(dynamic||e.getClientRects().length)).map(e=>({required:e.required,filled:e.type==='checkbox'||e.type==='radio'?e.checked:!!e.value.trim(),valid:e.validity.valid})),s.dynamicDemo);

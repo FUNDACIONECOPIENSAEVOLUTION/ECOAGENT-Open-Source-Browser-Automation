@@ -1,0 +1,3 @@
+# ECOAGENT Studio 0.60.0
+
+Responsive dark local console; one active masked screenshot refreshed every three seconds while visible, manual refresh, pause, session count and status. Read-only observation uses the existing token-scoped loopback endpoint; no credentials, external scripts or unmasked streams. Preview does not refresh session idle lifetime or close a session on failure; authentication sessions remain excluded from previews after human authentication. Manual browser operations remain human-controlled in native Chromium. Four independent browsers retained; 80-page capacity is a future queue/benchmark target, not implemented. Windows visual acceptance pending.
