@@ -29,11 +29,13 @@ function pageOperation(op,arg){
  const e=state.elements[arg.id];
  if(!e||!e.isConnected||!visible(e)||sensitive(e))return {ok:false,error:'Elemento no disponible'};
  if(op==='click'){if(arg.label!==label(e))return {ok:false,error:'El elemento cambió; inspecciona otra vez.'};globalThis.__ecoagent=null;e.click();return {ok:true}}
- if(op==='fill'){
+ if(op==='fill'||op==='checkFill'){
+  if(location.origin!==arg.origin||location.href!==arg.href||arg.label!==label(e))return {ok:false,error:'El destino o el campo cambió'};
   if(typeof arg.value!=='string'||arg.value.length>8000||!['INPUT','TEXTAREA','SELECT'].includes(e.tagName)||e.disabled||e.readOnly)return {ok:false,error:'Campo no editable'};
-  if(e.tagName==='SELECT'){const option=Array.from(e.options).find(o=>o.label===arg.value||o.value===arg.value);if(!option)return {ok:false,error:'Opción no encontrada'};e.value=option.value}
-  else {if(!['text','email','tel','url','number','search','date','textarea'].includes(e.type))return {ok:false,error:'Tipo no admitido'};const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(e,arg.value)}
-  e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return {ok:true};
+  let expected=arg.value;
+  if(e.tagName==='SELECT'){const option=Array.from(e.options).find(o=>o.label===arg.value||o.value===arg.value);if(!option)return {ok:false,error:'Opción no encontrada'};if(op==='checkFill')return {ok:true};e.value=option.value;expected=option.value}
+  else {if(!['text','email','tel','url','number','search','date','textarea'].includes(e.type))return {ok:false,error:'Tipo no admitido'};if(op==='checkFill')return {ok:true};const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(e,arg.value)}
+  e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));const verified=e.isConnected&&e.value===expected&&location.href===arg.href;return {ok:verified,verified,...(!verified?{error:'El campo cambió o rechazó el valor'}:{})};
  }
  return {ok:false,error:'Operación no admitida'};
 }
@@ -43,11 +45,35 @@ function render(data){snapshot=data.ok?data:null;$('elements').replaceChildren()
  if(['input','textarea','select'].includes(e.tag)){const i=document.createElement('input');i.placeholder='Valor autorizado';d.append(i);const f=document.createElement('button');f.textContent='Diligenciar';f.onclick=()=>run([{op:'fill',id:e.id,value:i.value}]);d.append(f)}
  $('elements').append(d)}
 }
+function prepareFillBatch(steps,snapshot){
+ if(!Array.isArray(steps)||!steps.length||steps.length>20||!snapshot||!Array.isArray(snapshot.elements))throw Error('Lote inválido');
+ const seen=new Set();let total=0;
+ return steps.map(a=>{
+  if(a?.op!=='fill'||!Number.isInteger(a.id)||seen.has(a.id)||typeof a.value!=='string'||a.value.length>8000)throw Error('Campo o valor inválido o duplicado');
+  const e=snapshot.elements.find(x=>x.id===a.id);
+  if(!e||!['input','textarea','select'].includes(e.tag)||!e.label?.trim()||!['text','email','tel','url','number','search','date','textarea','select-one','select-multiple'].includes(e.type))throw Error('Campo no editable');
+  seen.add(a.id);total+=a.value.length;if(total>16000)throw Error('Lote de texto demasiado grande');
+  return {id:a.id,label:e.label,value:a.value};
+ });
+}
 async function run(steps){if(busy)return;busy=true;try{if(!Array.isArray(steps)||steps.length<1||steps.length>20)throw Error('Lote de 1 a 20 pasos');const results=[];
+ // A user-entered local fill-only batch: preflight every field, then one explicit approval.
+ // No external remote writes, no clicks, no submit, no access to credentials.
+ if(steps.every(a=>a?.op==='fill')){
+  const initial=await active();if(!snapshot||initial.id!==tabId||new URL(initial.url).origin!==snapshot.origin)throw Error('Inspecciona primero la pestaña actual');
+  const original=snapshot;const plan=prepareFillBatch(steps,original);
+  const args=a=>({id:a.id,nonce:original.nonce,label:a.label,value:a.value,origin:original.origin,href:initial.url});
+  const same=async()=>{const t=await active();return t.id===initial.id&&t.url===initial.url&&snapshot===original};
+  for(const a of plan){if(!await same())throw Error('La pestaña cambió');const check=await operate('checkFill',args(a));if(!check?.ok)throw Error(check?.error||'Campo no disponible')}
+  $('result').textContent=JSON.stringify({origin:original.origin,fields:plan.map(({label,value})=>({label,value})),note:'Revisa los valores del lote local; algunas páginas pueden guardar al modificar un campo.'},null,2);
+  if(!confirm('Autorizar el lote local de '+plan.length+' campos en '+original.origin+'? No incluye clics ni envío. Algunas páginas guardan al editar. Revisa el JSON introducido.')){$('status').textContent='Lote cancelado';return}
+  for(const a of plan){if(!await same()){results.push({ok:false,error:'La pestaña cambió'});break}const result=await operate('fill',args(a));results.push({id:a.id,ok:result?.ok===true,verified:result?.verified===true,...(result?.error?{error:result.error}:{})});if(!result?.ok||!result?.verified)break}
+  $('result').textContent=JSON.stringify(results,null,2);$('status').textContent=results.length===plan.length&&results.every(x=>x.verified)?'Lote de campos verificado; sin clic de envío.':'Lote detenido; revisa los cambios parciales.';return;
+ }
  for(const a of steps){if(!['inspect','fill','click'].includes(a.op))throw Error('Operación no permitida');if(a.op==='inspect'){const r=await operate('inspect');render(r);results.push(r);if(!r.ok)break;continue}
  const tab=await active();if(tab.id!==tabId||!snapshot)throw Error('Inspecciona primero la pestaña actual');const e=snapshot.elements.find(e=>e.id===a.id);if(!e)throw Error('ID inválido');
  if(!confirm('Autorizar '+a.op+' en '+snapshot.origin+'\n'+e.label))break;
- const r=await operate(a.op,{id:a.id,nonce:snapshot.nonce,label:e.label,value:a.value});results.push(r);if(a.op==='click'){snapshot=null;$('elements').replaceChildren()}if(!r.ok)break;
+ const r=await operate(a.op,{id:a.id,nonce:snapshot.nonce,label:e.label,value:a.value,origin:snapshot.origin,href:tab.url});results.push(r);if(a.op==='click'){snapshot=null;$('elements').replaceChildren()}if(!r.ok)break;
  }$('result').textContent=JSON.stringify(results,null,2);$('status').textContent='Lote terminado; verifica cada resultado.';
  }catch(e){$('status').textContent=e.message}finally{busy=false}}
 $('inspect').onclick=()=>run([{op:'inspect'}]);$('run').onclick=()=>{try{run(JSON.parse($('batch').value).steps)}catch(e){$('status').textContent=e.message}};
