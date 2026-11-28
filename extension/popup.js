@@ -33,7 +33,7 @@ function pageOperation(op,arg){
   if(location.origin!==arg.origin||location.href!==arg.href||arg.label!==label(e))return {ok:false,error:'El destino o el campo cambió'};
   if(typeof arg.value!=='string'||arg.value.length>8000||!['INPUT','TEXTAREA','SELECT'].includes(e.tagName)||e.disabled||e.readOnly)return {ok:false,error:'Campo no editable'};
   let expected=arg.value;
-  if(e.tagName==='SELECT'){const option=Array.from(e.options).find(o=>o.label===arg.value||o.value===arg.value);if(!option)return {ok:false,error:'Opción no encontrada'};if(op==='checkFill')return {ok:true};e.value=option.value;expected=option.value}
+  if(e.tagName==='SELECT'){if(e.multiple)return {ok:false,error:'Selección múltiple no admitida en este lote'};const option=Array.from(e.options).find(o=>o.label===arg.value||o.value===arg.value);if(!option)return {ok:false,error:'Opción no encontrada'};if(op==='checkFill')return {ok:true};e.value=option.value;expected=option.value}
   else {if(!['text','email','tel','url','number','search','date','textarea'].includes(e.type))return {ok:false,error:'Tipo no admitido'};if(op==='checkFill')return {ok:true};const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(e,arg.value)}
   e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));const verified=e.isConnected&&e.value===expected&&location.href===arg.href;return {ok:verified,verified,...(!verified?{error:'El campo cambió o rechazó el valor'}:{})};
  }
@@ -51,7 +51,7 @@ function prepareFillBatch(steps,snapshot){
  return steps.map(a=>{
   if(a?.op!=='fill'||!Number.isInteger(a.id)||seen.has(a.id)||typeof a.value!=='string'||a.value.length>8000)throw Error('Campo o valor inválido o duplicado');
   const e=snapshot.elements.find(x=>x.id===a.id);
-  if(!e||!['input','textarea','select'].includes(e.tag)||!e.label?.trim()||!['text','email','tel','url','number','search','date','textarea','select-one','select-multiple'].includes(e.type))throw Error('Campo no editable');
+  if(!e||!['input','textarea','select'].includes(e.tag)||!e.label?.trim()||!['text','email','tel','url','number','search','date','textarea','select-one'].includes(e.type))throw Error('Campo no editable');
   seen.add(a.id);total+=a.value.length;if(total>16000)throw Error('Lote de texto demasiado grande');
   return {id:a.id,label:e.label,value:a.value};
  });
