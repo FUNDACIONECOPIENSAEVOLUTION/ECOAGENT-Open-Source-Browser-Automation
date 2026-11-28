@@ -4,3 +4,6 @@ export function scrollJob(job,scope){
  if(!scope||!allowedOrigins.includes(scope.origin)||!Number.isInteger(scope.tabId)||job?.origin!==scope.origin||!Array.isArray(job.steps)||job.steps.length!==1||! /^[a-f0-9-]{36}$/.test(job.id||''))return null;
  const step=job.steps[0];return step?.op==='scroll'&&['up','down'].includes(step.direction)?{id:job.id,direction:step.direction}:null;
 }
+
+// Never operate a hidden tab or an unfocused/minimized window in visible mode.
+export function visibleWorkTab(scope,tab,window){try{return !!scope&&tab?.id===scope.tabId&&tab.active===true&&new URL(tab.url).origin===scope.origin&&window?.id===tab.windowId&&window.focused===true&&window.state!=='minimized'}catch{return false}}
