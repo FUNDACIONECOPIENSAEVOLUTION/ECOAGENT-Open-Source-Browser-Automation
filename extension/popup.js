@@ -48,14 +48,18 @@ async function run(steps){if(busy)return;busy=true;try{if(!Array.isArray(steps)|
  }catch(e){$('status').textContent=e.message}finally{busy=false}}
 $('inspect').onclick=()=>run([{op:'inspect'}]);$('run').onclick=()=>{try{run(JSON.parse($('batch').value).steps)}catch(e){$('status').textContent=e.message}};
 
+const sessionKey='directOperatorSession';
+let connectionEpoch=0;
 async function bridge(path,method='GET',body){
- const r=await fetch('http://127.0.0.1:8793/direct'+path,{method,headers:{Authorization:'Bearer '+$('operatorKey').value,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok)throw Error(d.error||'Error de puente');return d;
+ const key=$('operatorKey').value.trim();const epoch=connectionEpoch;
+ if(!/^[a-f0-9]{64}$/.test(key))throw Error('Introduce la clave temporal de Studio');
+ const r=await fetch('http://127.0.0.1:8793/direct'+path,{method,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok){if(r.status===401){await chrome.storage.session.remove(sessionKey);$('operatorKey').value='';}throw Error(d.error||'Error de puente');}if(epoch!==connectionEpoch)throw Error('Sesión desvinculada');return d;
 }
-async function loadJobs(){try{const d=await bridge('/v1/pending','POST',{});$('jobs').replaceChildren();for(const j of d.jobs){
+async function loadJobs(){try{const epoch=connectionEpoch;const key=$('operatorKey').value.trim();const d=await bridge('/v1/pending','POST',{});if(epoch!==connectionEpoch)return;await chrome.storage.session.set({[sessionKey]:key});$('connection').textContent='Conectado · sesión temporal';$('jobs').replaceChildren();for(const j of d.jobs){
  const item=document.createElement('div');item.className='item';const t=document.createElement('pre');t.textContent=JSON.stringify({origin:j.origin,steps:j.steps},null,2);item.append(t);
  const accept=document.createElement('button');accept.textContent='Revisar y ejecutar';accept.onclick=()=>executeJob(j);item.append(accept);
  const reject=document.createElement('button');reject.textContent='Rechazar';reject.onclick=async()=>{try{await bridge('/v1/jobs/'+j.id+'/reject','POST');await loadJobs()}catch(e){$('status').textContent=e.message}};item.append(reject);$('jobs').append(item)
- }if(!d.jobs.length)$('status').textContent='Sin solicitudes pendientes';}catch(e){$('status').textContent=e.message}}
+ }if(!d.jobs.length)$('status').textContent='Sin solicitudes pendientes';}catch(e){$('connection').textContent='Sin conexión verificada';$('jobs').replaceChildren();$('status').textContent=e.message}}
 async function executeJob(j){
  if(busy)return;busy=true;let claimed=false,results=[],status='completed';
  try{
@@ -76,3 +80,6 @@ async function executeJob(j){
  finally{if(claimed){try{const share=confirm('¿Compartir con el cliente los resultados mostrados? Las etiquetas pueden contener datos privados.');$('result').textContent=JSON.stringify(results,null,2);await bridge('/v1/jobs/'+j.id+'/finish','POST',{status,results:share?results:[]});}catch(e){$('status').textContent=e.message}}busy=false;await loadJobs()}
 }
 $('pending').onclick=loadJobs;
+$('disconnect').onclick=async()=>{if(busy)return;connectionEpoch++;await chrome.storage.session.remove(sessionKey);$('operatorKey').value='';$('jobs').replaceChildren();$('result').textContent='';$('connection').textContent='Desvinculado localmente';$('status').textContent='';};
+(async()=>{try{const saved=await chrome.storage.session.get(sessionKey);if(typeof saved[sessionKey]==='string'&&!$('operatorKey').value){$('operatorKey').value=saved[sessionKey];await loadJobs();}}catch{$('connection').textContent='No se pudo recuperar la sesión local';}})();
+
