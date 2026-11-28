@@ -11,7 +11,7 @@ test('worker activation, pending open, foreground guard and persistent activatio
  const policy=new URL('../extension/background-policy.mjs',import.meta.url).href;
  const data=new Map(),handlers={},queue=createDirectQueue();
  const origin='https://example.org',tab={id:1,windowId:2,url:origin+'/',active:true};
- let focused=true,failAlarm=false,badge='',created=0;
+ let focused=true,failAlarm=false,badge='',created=0,expectedActive=true;
  const event=name=>({addListener(fn){handlers[name]=fn}});
  const session={
   async get(keys){return Object.fromEntries((Array.isArray(keys)?keys:[keys]).filter(k=>data.has(k)).map(k=>[k,data.get(k)]) )},
@@ -21,7 +21,7 @@ test('worker activation, pending open, foreground guard and persistent activatio
  const chrome={
   storage:{session},action:{async setBadgeText({text}){badge=text}},
   alarms:{async clear(){},async create(){if(failAlarm)throw Error('fixture alarm failure')},onAlarm:event('alarm')},
-  tabs:{async get(){return {...tab}},async create(options){assert.equal(options.url,origin+'/work');assert.equal(options.active,true);created++;return {id:9}},onActivated:event('activated'),onRemoved:event('removed'),onUpdated:event('updated')},
+  tabs:{async get(){return {...tab}},async create(options){assert.equal(options.url,origin+'/work');assert.equal(options.active,expectedActive);created++;return {id:9}},onActivated:event('activated'),onRemoved:event('removed'),onUpdated:event('updated')},
   windows:{async get(){return {id:2,focused,state:'normal'}},onFocusChanged:event('focus')},
   runtime:{id:'fixture',getURL:p=>'chrome-extension://fixture/'+p,onMessage:event('message'),onStartup:event('startup'),async sendNativeMessage(){return {ok:true,device:{id:'fixture',secret:'fixture'}}}}
  };
@@ -47,6 +47,9 @@ test('worker activation, pending open, foreground guard and persistent activatio
  assert.equal((await send('auto-scroll-status')).activity,'completed');
  await worker.tick();assert.equal(created,1);
  await send('auto-scroll-stop');assert.equal(badge,'');
+ expectedActive=false;focused=false;assert.equal((await send('auto-scroll-start',{tabId:1,origin,backgroundOpen:true})).ok,true);
+ const bgJob=queue.open(origin+'/work');await worker.tick();assert.equal(queue.status(bgJob.id).status,'completed');assert.equal(created,2);assert.equal((await send('auto-scroll-status')).backgroundOpen,true);
+ const scroll=queue.enqueue(origin,'down');await worker.tick();assert.equal(queue.status(scroll.id).status,'pending');await send('auto-scroll-stop');await worker.tick();assert.equal(created,2);
  failAlarm=true;assert.equal((await send('auto-scroll-start',{tabId:1,origin})).code,'activation_alarm');
  const status=await send('auto-scroll-status');assert.equal(status.enabled,false);assert.equal(status.activationError,'activation_alarm');
  assert.equal((await send('auto-scroll-status')).activationError,'activation_alarm');
