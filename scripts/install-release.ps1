@@ -1,6 +1,7 @@
 param(
  [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{40}$')][string]$Commit,
  [switch]$ConfirmIdle,
+ [switch]$ResumeStopped,
  [switch]$EnableVisibleBrowser,
  [switch]$EnableApprovalUI
 )
@@ -62,15 +63,18 @@ try{
  $runtime=(& $tunnel runtimes list|Out-String)
  if($LASTEXITCODE -ne 0 -or $runtime -notmatch '(?m)^ecoagent[ \t]+(tunnel_[a-zA-Z0-9]+)[ \t]*\r?$'){throw 'Existing ecoagent alias not found'}
  $tunnelId=$Matches[1]
- if(!(Ready)){throw 'Existing runtime not ready'}
+ $wasReady=Ready
+ if(!$wasReady -and !$ResumeStopped){throw 'Existing runtime not ready; use -ResumeStopped only after manually stopping the known runtime'}
  $line=Get-Content (Join-Path $root '.env.local')|Where-Object {$_ -match '^\s*CONTROL_PLANE_API_KEY\s*='}|Select-Object -First 1
  if(!$line){throw 'Existing credential missing'}
  $env:CONTROL_PLANE_API_KEY=($line -split '=',2)[1].Trim().Trim('"').Trim("'")
  if(!$env:CONTROL_PLANE_API_KEY){throw 'Empty runtime credential'}
  foreach($port in @(8790,8791,8080,8081,8082)){if(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue){throw "Other ECOAGENT service active: $port"}}
  # Stop only the managed alias after download and syntax checks.
- & $tunnel runtimes stop ecoagent
- if($LASTEXITCODE -ne 0){throw 'Could not stop managed runtime'}
+ if($wasReady){
+  & $tunnel runtimes stop ecoagent
+  if($LASTEXITCODE -ne 0){throw 'Could not stop managed runtime'}
+ }
  $stopped=$true
  for($attempt=0;$attempt -lt 15;$attempt++){
  $running=Get-CimInstance Win32_Process -Filter "Name = 'node.exe'"|Where-Object {$_.CommandLine -match '(?i)ECOAGENT[\\/]connector[\\/]desktop\.mjs'}
