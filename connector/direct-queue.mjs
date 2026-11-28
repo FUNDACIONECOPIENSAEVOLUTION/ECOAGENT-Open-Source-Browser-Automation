@@ -1,6 +1,7 @@
 import {randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
 import {readURL} from './desktop-policy.mjs';
 import {validateJob} from '../bridge-protocol.mjs';
+function safeLink(e,origin){try{if(e.tag!=='a'||typeof e.url!=='string'||e.url.length>2048)return {};const u=readURL(e.url);return u.origin===origin?{url:u.href}:{}}catch{return {}}}
 // Read-only first integration. A local operator chooses the active tab and whether to share labels.
 export function createDirectQueue({clock=Date.now,ttl=300000,limit=20}={}){
  const jobs=new Map();const key=randomBytes(32).toString('hex');
@@ -17,6 +18,6 @@ export function createDirectQueue({clock=Date.now,ttl=300000,limit=20}={}){
   status(id){return summary(get(id))},
   claim(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='running';return {ok:true}},
   reject(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='rejected';return {ok:true}},
-  finish(id,input){const j=get(id);if(j.status!=='running')throw Error('Not running');if(!['completed','failed','cancelled'].includes(input?.status)||!Array.isArray(input.results)||input.results.length>1)throw Error('Invalid result');const x=input.results[0];let result=[];if(x&&x.op==='open'&&j.steps[0].op==='open'&&typeof x.ok==='boolean'){result=[{op:'open',ok:x.ok}]}else if(x&&x.op==='scroll'&&j.steps[0].op==='scroll'&&typeof x.ok==='boolean'){result=[{op:'scroll',ok:x.ok}]}else if(x&&x.op==='inspect'&&j.steps[0].op==='inspect'&&Array.isArray(x.elements)){result=[{op:'inspect',elements:x.elements.slice(0,100).map(e=>({id:Number.isInteger(e.id)?e.id:-1,tag:String(e.tag||'').slice(0,20),type:String(e.type||'').slice(0,30),label:String(e.label||'').slice(0,160)}))}]}j.status=input.status;j.result=result;return {ok:true}}
+  finish(id,input){const j=get(id);if(j.status!=='running')throw Error('Not running');if(!['completed','failed','cancelled'].includes(input?.status)||!Array.isArray(input.results)||input.results.length>1)throw Error('Invalid result');const x=input.results[0];let result=[];if(x&&x.op==='open'&&j.steps[0].op==='open'&&typeof x.ok==='boolean'){result=[{op:'open',ok:x.ok}]}else if(x&&x.op==='scroll'&&j.steps[0].op==='scroll'&&typeof x.ok==='boolean'){result=[{op:'scroll',ok:x.ok}]}else if(x&&x.op==='inspect'&&j.steps[0].op==='inspect'&&Array.isArray(x.elements)){result=[{op:'inspect',elements:x.elements.slice(0,100).map(e=>({id:Number.isInteger(e.id)?e.id:-1,tag:String(e.tag||'').slice(0,20),type:String(e.type||'').slice(0,30),label:String(e.label||'').slice(0,160),...safeLink(e,j.origin)}))}]}j.status=input.status;j.result=result;return {ok:true}}
  };
 }
