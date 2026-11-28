@@ -90,3 +90,20 @@ $('pending').onclick=()=>{if(!initializing&&!busy)loadJobs()};
 $('disconnect').onclick=async()=>{if(busy||initializing)return;busy=true;try{if(device)await nativeCredential({op:'forget'});else{const stored=await nativeCredential({op:'load'});if(stored.device)await nativeCredential({op:'forget'})}connectionEpoch++;device=null;lease=null;await chrome.storage.session.remove([sessionKey,deviceKey]);$('operatorKey').value='';$('jobs').replaceChildren();$('result').textContent='';$('connection').textContent='Desvinculado localmente';$('status').textContent='';}catch{$('status').textContent='No se confirmó la eliminación local; revoca desde Studio.'}finally{busy=false}};
 (async()=>{try{const saved=await chrome.storage.session.get(sessionKey);await chrome.storage.session.remove(deviceKey);const stored=await nativeCredential({op:'load'}).catch(()=>null);if(stored?.device){if(!validDevice(stored.device))throw Error('Credencial inválida');device=stored.device;await loadJobs();return}if(!stored)$('connection').textContent='Servicio nativo no disponible; conexión temporal opcional';if(typeof saved[sessionKey]==='string'&&!$('operatorKey').value){$('operatorKey').value=saved[sessionKey];await loadJobs();}}catch{$('connection').textContent='No se pudo recuperar la sesión local';}finally{initializing=false}})();
 
+
+// Read-only diagnostic: never display credentials or raw response objects.
+$('nativeDiagnostic').onclick=async()=>{
+ const el=$('nativeReport');el.textContent='Comprobando...';
+ const lines=['Native Messaging: '+(typeof chrome.runtime.sendNativeMessage==='function'?'API disponible':'API no disponible')];
+ try{
+  const r=await chrome.runtime.sendNativeMessage('com.ecoagent.direct',{op:'load'});
+  lines.push('Motor nativo: '+(r?.ok===true?'OK':'Respuesta rechazada'));
+  lines.push('Credencial guardada: '+(r?.ok===true?(validDevice(r.device)?'SI':r.device===null?'NO':'Respuesta inválida'):'No verificable'));
+ }catch(e){
+  const m=String(e?.message||'');
+  const categories=[[/not found/i,'Host no encontrado'],[/forbidden|not allowed/i,'Origen no autorizado'],[/failed to start/i,'No se pudo iniciar el host'],[/exited|disconnected/i,'Host terminó o se desconectó'],[/communication|invalid message/i,'Error de protocolo nativo']];
+  lines.push('Motor nativo: '+(categories.find(([p])=>p.test(m))?.[1]||'Error de comunicación no clasificado'));
+ }
+ try{const p=await fetch('http://127.0.0.1:8793/direct/v1/pending',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});lines.push('Servidor local: '+(p.status===401?'Disponible (autenticación requerida)':'HTTP '+p.status))}catch{lines.push('Servidor local: no accesible')}
+ el.textContent=lines.join('\n');
+};
