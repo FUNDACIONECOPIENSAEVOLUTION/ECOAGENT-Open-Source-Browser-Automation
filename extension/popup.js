@@ -117,6 +117,7 @@ $('nativeDiagnostic').onclick=async()=>{
  el.textContent=lines.join('\n');
 };
 
-async function autoState(){try{const r=await chrome.runtime.sendMessage({type:'auto-scroll-status'});$('autoStatus').textContent=r?.enabled?'Activo · '+r.origin:'Desactivado'}catch{$('autoStatus').textContent='Modo autónomo no disponible'}}
+async function autoState(){try{const r=await chrome.runtime.sendMessage({type:'auto-scroll-status'});$('autoStatus').textContent=r?.enabled?'Activo · '+r.origin+(r.visible?' · Visible':' · En pausa, pestaña no visible'):'Desactivado';$('autoActivity').textContent=r?.activity?({paused:'En pausa',running:'Ejecutando',completed:'Última operación completada',failed:'Última operación fallida'}[r.activity]||'')+(r.at?' · '+new Date(r.at).toLocaleTimeString():''):'';$('autoShow').disabled=!r?.enabled}catch{$('autoStatus').textContent='Modo autónomo no disponible'}}
 $('autoStart').onclick=async()=>{try{const t=await active();const origin=new URL(t.url).origin;if(!confirm('¿Autorizar desplazamientos automáticos en esta pestaña de '+origin+' hasta detenerlos o cerrar Chrome? No autoriza lectura de contenido, clics ni envíos.'))return;const r=await chrome.runtime.sendMessage({type:'auto-scroll-start',tabId:t.id,origin});if(!r?.ok)throw Error('No se pudo activar');await autoState()}catch(e){$('autoStatus').textContent=e.message}};
-$('autoStop').onclick=async()=>{await chrome.runtime.sendMessage({type:'auto-scroll-stop'});await autoState()};autoState();
+$('autoShow').onclick=async()=>{try{const r=await chrome.runtime.sendMessage({type:'auto-scroll-show'});if(!r?.ok)throw Error();await autoState()}catch{$('autoStatus').textContent='Pestaña de trabajo no disponible'}};
+$('autoStop').onclick=async()=>{await chrome.runtime.sendMessage({type:'auto-scroll-stop'});await autoState()};autoState();setInterval(autoState,2000);
