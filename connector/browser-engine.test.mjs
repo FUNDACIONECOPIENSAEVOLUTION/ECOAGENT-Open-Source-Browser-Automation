@@ -1,0 +1,2 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {browserEngine,browserEngineName} from './browser-engine.mjs';
+test('explicit installed Chrome or bundled Chromium only; no custom profile or flags',()=>{assert.deepEqual(browserEngine('chrome'),{channel:'chrome'});assert.deepEqual(browserEngine('chromium'),{});assert.equal(browserEngineName('chrome'),'chrome');assert.throws(()=>browserEngine('C:/arbitrary.exe'));assert.throws(()=>browserEngine('personal-profile'))});

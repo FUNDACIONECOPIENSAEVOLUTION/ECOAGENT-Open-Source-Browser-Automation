@@ -4,6 +4,7 @@ import {z} from 'zod';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
+import {browserEngineName} from './browser-engine.mjs';
 import {origins,readURL,domainCatalog,enableDomain} from './desktop-policy.mjs';
 import {discover,validateDiscovery} from './desktop-discovery.mjs';
 import {createSessions} from './desktop-sessions.mjs';
@@ -16,12 +17,12 @@ const pageQueue=createPageQueue();
 import {createActivityLog} from './activity-log.mjs';
 const activity=createActivityLog();
 const root=fileURLToPath(new URL('../',import.meta.url));
-const server=new McpServer({name:'ecoagent-local',version:'0.64.0'});
+const server=new McpServer({name:'ecoagent-local',version:'0.65.0'});
 const result=x=>({content:[{type:'text',text:JSON.stringify(x)}]});
 let busy=false;
 const {createControl}=await import('./manual-control.mjs');
 const control=createControl();
-server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.64.0',publicReadOrigins:origins}));
+server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.65.0',browserEngine:browserEngineName(),publicReadOrigins:origins}));
 async function readPage(url){
  const u=readURL(url);
  const output=await new Promise((resolve,reject)=>{
