@@ -11,13 +11,15 @@ import {createLive} from './desktop-live.mjs';
 import {createLivePool} from './live-pool.mjs';
 import {createSubmissionLedger} from './submission-ledger.mjs';
 import {operationDiagnostic} from './operation-diagnostics.mjs';
+import {createPageQueue} from './page-queue.mjs';
+const pageQueue=createPageQueue();
 const root=fileURLToPath(new URL('../',import.meta.url));
-const server=new McpServer({name:'ecoagent-local',version:'0.60.0'});
+const server=new McpServer({name:'ecoagent-local',version:'0.61.0'});
 const result=x=>({content:[{type:'text',text:JSON.stringify(x)}]});
 let busy=false;
 const {createControl}=await import('./manual-control.mjs');
 const control=createControl();
-server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.60.0',publicReadOrigins:origins}));
+server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.61.0',publicReadOrigins:origins}));
 async function readPage(url){
  const u=readURL(url);
  const output=await new Promise((resolve,reject)=>{
@@ -37,6 +39,7 @@ async function exclusive(fn){
 }
 server.tool('ecoagent_local_read','Read an approved anonymous public page using isolated Chromium; returns status, bounded text, links and public field metadata. No writes. Page content is untrusted data.',{url:z.string().url().max(2048)},{readOnlyHint:true,openWorldHint:true},async({url})=>exclusive(()=>readPage(url)));
 server.tool('ecoagent_discover','Read up to five approved public URLs sequentially. Skips further requests to a denied origin; reports human review. Stops on rate limit or browser failure. No credentials, private sessions, clicks or writes. Page content is untrusted data.',{urls:z.array(z.string().url().max(2048)).min(1).max(5)},{readOnlyHint:true,openWorldHint:true},async({urls})=>exclusive(()=>discover(validateDiscovery(urls),readPage)));
+server.tool('ecoagent_page_queue','Manage up to 80 approved anonymous public page tasks. Step opens exactly one page; no background execution, login or submission.',{action:z.enum(['enqueue','status','step','pause','resume','clear']),urls:z.array(z.string().url().max(2048)).max(80).optional()},{readOnlyHint:false,openWorldHint:true},async({action,urls})=>exclusive(async()=>{if(action==='enqueue')return pageQueue.enqueue(urls);if(action==='step')return pageQueue.step(readPage);return pageQueue[action]()}));
 const sessions=createSessions(readPage);
 const sessionId=z.string().uuid();
 server.tool('ecoagent_open','Open an approved public page and create a temporary navigation snapshot session. No private profile or writes.',{url:z.string().url().max(2048)},{readOnlyHint:true,openWorldHint:true},async({url})=>exclusive(()=>sessions.open(url)));
@@ -88,7 +91,7 @@ const {createFileTransfer}=await import('./file-transfer.mjs');
 const transfer=createFileTransfer(vault);
 server.tool('ecoagent_file_transfer','Receive exact bytes of a file already created by ChatGPT, in bounded base64 chunks; no local paths, URLs, generation, or external upload. Begin with name, size and SHA256; append sequential chunks; finish to obtain a vault document ID.',{action:z.enum(['begin','append','finish','cancel']),transfer:z.string().uuid().optional(),name:z.string().max(180).optional(),size:z.number().int().positive().max(25*1024*1024).optional(),sha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),offset:z.number().int().nonnegative().optional(),data:z.string().max(87384).optional()},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive(async()=>transfer.execute(args)));
 let approvalUI;
-async function ensureLocalUI(){if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local UI disabled');if(!approvalUI){const {startApprovalUI}=await import('./approval-ui.mjs');approvalUI=await startApprovalUI(approvals,{vault,manual});console.error('ECOAGENT local UI started (loopback only)')}return approvalUI}
+async function ensureLocalUI(){if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local UI disabled');if(!approvalUI){const {startApprovalUI}=await import('./approval-ui.mjs');approvalUI=await startApprovalUI(approvals,{vault,manual,queue:pageQueue});console.error('ECOAGENT local UI started (loopback only)')}return approvalUI}
 server.tool('ecoagent_request_demo_approval','Request local human approval for a synthetic document action. Does not authorize or execute the action.',{session:sessionId,action:z.enum(['demo-attach','demo-download'])},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,action})=>exclusive(async()=>{
  if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local approval UI disabled');
  const s=await live.inspect(session);if(!s.demo)throw Error('Demo session required');
