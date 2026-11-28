@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {webcrypto} from 'node:crypto';
+import {createDirectQueue} from './direct-queue.mjs';
+
+// Exercise the actual service worker module against a deterministic Chrome API harness.
+// No real account, browser, network or credential is used.
+test('worker activation, pending open, foreground guard and persistent activation failure',async()=>{
+ const source=await readFile(new URL('../extension/background.js',import.meta.url),'utf8');
+ const policy=new URL('../extension/background-policy.mjs',import.meta.url).href;
+ const data=new Map(),handlers={},queue=createDirectQueue();
+ const origin='https://example.org',tab={id:1,windowId:2,url:origin+'/',active:true};
+ let focused=true,failAlarm=false,badge='',created=0;
+ const event=name=>({addListener(fn){handlers[name]=fn}});
+ const session={
+  async get(keys){return Object.fromEntries((Array.isArray(keys)?keys:[keys]).filter(k=>data.has(k)).map(k=>[k,data.get(k)]) )},
+  async set(obj){for(const [k,v] of Object.entries(obj))data.set(k,v)},
+  async remove(keys){for(const k of Array.isArray(keys)?keys:[keys])data.delete(k)}
+ };
+ const chrome={
+  storage:{session},action:{async setBadgeText({text}){badge=text}},
+  alarms:{async clear(){},async create(){if(failAlarm)throw Error('fixture alarm failure')},onAlarm:event('alarm')},
+  tabs:{async get(){return {...tab}},async create(options){assert.equal(options.url,origin+'/work');assert.equal(options.active,true);created++;return {id:9}},onActivated:event('activated'),onRemoved:event('removed'),onUpdated:event('updated')},
+  windows:{async get(){return {id:2,focused,state:'normal'}},onFocusChanged:event('focus')},
+  runtime:{id:'fixture',getURL:p=>'chrome-extension://fixture/'+p,onMessage:event('message'),onStartup:event('startup'),async sendNativeMessage(){return {ok:true,device:{id:'fixture',secret:'fixture'}}}}
+ };
+ const fetch=async(url,options)=>{const route=new URL(url).pathname.split('/direct/v1/')[1];const body=JSON.parse(options.body);let value;if(route==='renew')value={token:'a'.repeat(64)};else if(route==='pending')value={jobs:queue.pending()};else{const [,id,action]=route.split('/');value=action==='claim'?queue.claim(id):queue.finish(id,body)}return {ok:true,json:async()=>value}};
+ // Import-free execution of the unchanged worker body with explicit mock dependencies.
+ const {allowedOrigins,scrollJob,openJob,visibleWorkTab}=await import(policy);
+ const body=source.replace(/^import[^\n]*\n/,'');
+ const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
+ const run=new AsyncFunction('chrome','fetch','crypto','allowedOrigins','scrollJob','openJob','visibleWorkTab',body+'\nreturn {tick};');
+ const worker=await run(chrome,fetch,webcrypto,allowedOrigins,scrollJob,openJob,visibleWorkTab);
+ const send=(type,extra={})=>new Promise(resolve=>handlers.message({type,...extra},{id:'fixture',url:'chrome-extension://fixture/popup.html'},resolve));
+ assert.equal((await send('auto-scroll-status')).enabled,false);
+ assert.equal((await send('auto-scroll-start',{tabId:1,origin})).ok,true);
+ assert.equal(badge,'AUTO');
+ assert.equal((await send('auto-scroll-status')).activity,'ready');
+ const job=queue.open(origin+'/work');
+ focused=false;await worker.tick();
+ assert.equal(queue.status(job.id).status,'pending');
+ assert.equal((await send('auto-scroll-status')).activity,'paused');
+ focused=true;await worker.tick();
+ assert.equal(created,1);
+ assert.equal(queue.status(job.id).status,'completed');
+ assert.equal((await send('auto-scroll-status')).activity,'completed');
+ await worker.tick();assert.equal(created,1);
+ await send('auto-scroll-stop');assert.equal(badge,'');
+ failAlarm=true;assert.equal((await send('auto-scroll-start',{tabId:1,origin})).code,'activation_alarm');
+ const status=await send('auto-scroll-status');assert.equal(status.enabled,false);assert.equal(status.activationError,'activation_alarm');
+ assert.equal((await send('auto-scroll-status')).activationError,'activation_alarm');
+});
