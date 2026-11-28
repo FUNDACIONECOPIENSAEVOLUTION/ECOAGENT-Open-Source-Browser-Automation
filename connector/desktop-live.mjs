@@ -144,7 +144,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   s.humanAuth=null;
   const state=await inspect(s);s.handoff=false;return state;
  }),
- current:()=>session?{session:session.id,tab:session.tabs.indexOf(session.page)+1,demo:session.demo,draftMode:session.draftMode,handoff:!!session.handoff,visible}:null,
+ current:()=>session?{session:session.id,tab:session.tabs.indexOf(session.page)+1,demo:session.demo,draftMode:session.draftMode,handoff:!!session.handoff,visible,publicOrigin:session.demo?'':session.handoff||session.authenticatedPreviewBlocked?'':(()=>{try{return new URL(session.page.url()).origin}catch{return ''}})()}:null,
  inspect:id=>run(id,inspect),
  locate:(id,query)=>run(id,async s=>{
   await assertSafePage(s);
