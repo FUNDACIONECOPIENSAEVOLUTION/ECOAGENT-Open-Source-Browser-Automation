@@ -40,6 +40,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Windows DPAPI and native protocol tests
+        run: node --test connector/direct-protected-store.test.mjs connector/direct-native-credential.test.mjs connector/direct-native-protocol.test.mjs connector/direct-pairing-http.test.mjs
       - name: Parse PowerShell source
         shell: pwsh
         run: |

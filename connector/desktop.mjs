@@ -14,11 +14,19 @@ import {createSubmissionLedger} from './submission-ledger.mjs';
 import {operationDiagnostic} from './operation-diagnostics.mjs';
 import {createPageQueue} from './page-queue.mjs';
 const pageQueue=createPageQueue();
+import {createDirectDevices} from './direct-devices.mjs';
+import {createDirectProtectedStore} from './direct-protected-store.mjs';
+import {createDirectEnrollment} from './direct-enrollment.mjs';
+import {createDirectSessions} from './direct-sessions.mjs';
 import {createDirectQueue} from './direct-queue.mjs';
 const direct=createDirectQueue();
 import {createActivityLog} from './activity-log.mjs';
 const activity=createActivityLog();
 const root=fileURLToPath(new URL('../',import.meta.url));
+const directDevices=process.platform==='win32'?createDirectDevices({store:createDirectProtectedStore({directory:join(root,'local-config','direct-pairing')})}):null;
+const directSessions=directDevices?createDirectSessions({devices:directDevices}):null;
+const directEnrollment=directDevices?createDirectEnrollment({devices:directDevices}):null;
+const pairing=directDevices?{issue:origin=>directEnrollment.issue(origin),cancel:()=>directEnrollment.cancel(),enroll:(origin,code)=>directEnrollment.consume(origin,code),renew:input=>directSessions.renew(input),authenticate:(token,origin)=>directSessions.authenticate({token,origin}),list:()=>directDevices.list(),revoke:id=>{const revoked=directDevices.revoke(id);directSessions.invalidate(id);return {revoked}}}:null;
 const server=new McpServer({name:'ecoagent-local',version:'0.67.0'});
 const result=x=>({content:[{type:'text',text:JSON.stringify(x)}]});
 let busy=false;
@@ -97,7 +105,7 @@ const {createFileTransfer}=await import('./file-transfer.mjs');
 const transfer=createFileTransfer(vault);
 server.tool('ecoagent_file_transfer','Receive exact bytes of a file already created by ChatGPT, in bounded base64 chunks; no local paths, URLs, generation, or external upload. Begin with name, size and SHA256; append sequential chunks; finish to obtain a vault document ID.',{action:z.enum(['begin','append','finish','cancel']),transfer:z.string().uuid().optional(),name:z.string().max(180).optional(),size:z.number().int().positive().max(25*1024*1024).optional(),sha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),offset:z.number().int().nonnegative().optional(),data:z.string().max(87384).optional()},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_file_transfer',async()=>transfer.execute(args)));
 let approvalUI;
-async function ensureLocalUI(){if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local UI disabled');if(!approvalUI){const {startApprovalUI}=await import('./approval-ui.mjs');approvalUI=await startApprovalUI(approvals,{vault,manual,queue:pageQueue,activity,direct,domains:{list:domainCatalog,enable:origin=>{if(busy||control.status().mode==='human')throw Error('Browser busy');return enableDomain(origin)}}});console.error('ECOAGENT local UI started (loopback only)')}return approvalUI}
+async function ensureLocalUI(){if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local UI disabled');if(!approvalUI){const {startApprovalUI}=await import('./approval-ui.mjs');approvalUI=await startApprovalUI(approvals,{vault,manual,queue:pageQueue,activity,direct,pairing,domains:{list:domainCatalog,enable:origin=>{if(busy||control.status().mode==='human')throw Error('Browser busy');return enableDomain(origin)}}});console.error('ECOAGENT local UI started (loopback only)')}return approvalUI}
 server.tool('ecoagent_request_demo_approval','Request local human approval for a synthetic document action. Does not authorize or execute the action.',{session:sessionId,action:z.enum(['demo-attach','demo-download'])},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,action})=>exclusive('ecoagent_request_demo_approval',async()=>{
  if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local approval UI disabled');
  const s=await live.inspect(session);if(!s.demo)throw Error('Demo session required');
