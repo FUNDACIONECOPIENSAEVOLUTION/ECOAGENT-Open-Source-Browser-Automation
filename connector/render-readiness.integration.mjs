@@ -25,6 +25,13 @@ try{
  r=await observeRender(page,200,()=>0,{waitForFields:true});
  assert.equal(r.interactionStage,'fields_detected');assert.equal(r.nativeSubmit,1);assert.equal(r.formReady,false);
  console.log('FORM STAGES AND DELAYED FIELD DISCOVERY OK');
+ // Distinguish search and application forms; count hidden file controls without making them actionable.
+ await page.setContent('<form><input type="search"><button>Search</button></form><form><input required><textarea></textarea><input type="file" hidden><input type="file"><button>Send</button></form>');
+ r=await observeRender(page,200,()=>0,{waitMs:0});
+ assert.deepEqual(r.formGroups,[{index:1,editableFields:1,fileInputs:0,submitControls:1},{index:2,editableFields:2,fileInputs:1,submitControls:1}]);
+ assert.equal(r.hiddenFileInputs,1);assert.equal(r.formGroupsTruncated,false);
+ assert.deepEqual(r.stylesheets,{declared:0,loaded:0});
+ console.log('MULTIPLE FORM AND HIDDEN FILE DIAGNOSTICS OK');
  // Only detect a synthetic visible marker, never inspect or solve a challenge.
  await page.setContent('<label>Project <input id="project"></label><iframe title="CAPTCHA" hidden src="about:blank"></iframe>');
  await page.locator('#project').fill('Preserve this draft');
