@@ -13,9 +13,11 @@ Archivos modificados y motivo (máx. 8 líneas):
 - operation-diagnostics*.mjs: motivos fijos sin revelar URLs o secretos.
 - README.md/WEB-READINESS.md/HANDOFF.md: capacidades, bloqueos y continuidad.
 Pruebas ejecutadas / resultados / CI URL:
-node --test: 156 aprobadas, 1 omitida Windows, 0 fallas (Node 24 Linux).
+node --test: 157 aprobadas, 1 omitida Windows, 0 fallas (Node 24 Linux).
 SDK, HTTP MCP con backend simulado y desktop stdio: aprobadas; auditoría npm: 0 vulnerabilidades.
-Prueba de navegador local bloqueada por sandbox. CI pendiente tras abrir PR.
+Prueba local bloqueada por sandbox. CI inicial pasó formularios/adjuntos; detectó redirección.
+Se corrigió con navegación explícita y se añadieron regresiones de pestañas/historial.
+CI de la revisión actual: consultar PR 86.
 Pruebas reales: destino, etapa, evidencia pública permitida o motivo de bloqueo:
 Conector instalado: salud OK 0.67.0; lectura example.org HTTP 200 anterior al cambio.
 Nuevo código: Chromium bloqueado por sandbox del host; conexión Node ECONNREFUSED.
@@ -33,4 +35,5 @@ El usuario exige cualquier web pública; se elimina catálogo del motor independ
 Se preservan bloqueo de red privada, TLS, sandbox y permisos de escritura existentes.
 No se implementa transporte web completo ni se afirma compatibilidad universal.
 PR URL y estado:
-Pendiente publicación de rama y PR; no fusionar sin CI y revisión.
+https://github.com/FUNDACIONECOPIENSAEVOLUTION/ECOAGENT-Open-Source-Browser-Automation/pull/86
+Borrador; no fusionar sin CI y aceptación Windows.

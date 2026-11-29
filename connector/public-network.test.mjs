@@ -50,3 +50,5 @@ test('Playwright bridge uses complete request headers and fulfills bytes without
  await fulfillPublicResponse(route,res);
  assert.equal(fulfilled.status,200);assert.equal(fulfilled.body.toString(),'file bytes');
 });
+
+test('a redirect cannot be handed back to Chromium for unguarded follow-up',async()=>{let fulfilled=false;const res=await publicFetch('https://public-site.org',{lookup,request:upstream({status:302,headers:{location:'http://127.0.0.1/'}})});await assert.rejects(fulfillPublicResponse({fulfill:()=>{fulfilled=true}},res),/redirect_requires_navigation/);assert.equal(fulfilled,false)});

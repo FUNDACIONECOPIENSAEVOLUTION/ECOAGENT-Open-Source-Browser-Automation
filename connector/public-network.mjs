@@ -64,5 +64,6 @@ export async function fetchPublicRoute(route,options={}){
  return publicFetch(req.url(),{...options,method:req.method(),headers:await req.allHeaders(),body:req.postDataBuffer()});
 }
 export async function fulfillPublicResponse(route,response,overrides={}){
+ if(response.status()>=300&&response.status()<400&&response.status()!==304)throw Error('redirect_requires_navigation');
  return route.fulfill({status:response.status(),headers:response.headers(),body:await response.body(),...overrides});
 }

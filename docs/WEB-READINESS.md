@@ -23,7 +23,10 @@ lista histórica de ejemplos, **no** como lista exhaustiva de destinos.
 `public-network.mjs` resuelve DNS por solicitud y fija la dirección validada en
 la conexión real, conservando hostname/SNI y validación TLS. Evita que un segundo
 lookup convierta un dominio público en acceso a localhost, LAN o metadata.
-No sigue redirecciones ni reintenta POST automáticamente. Las respuestas están
+Cada redirección principal se intercepta y se abre explícitamente con nueva comprobación;
+no se devuelve un 3xx a Chromium para que siga una conexión sin validar.
+No reintenta POST automáticamente. Los redirects de recursos se bloquean;
+los de autenticación requieren navegación humana explícita. Las respuestas están
 acotadas en tamaño y tiempo. URLs con credenciales y direcciones privadas no
 son destinos de navegación pública. No se desactiva el sandbox de Chromium.
 
