@@ -178,7 +178,7 @@ server.tool('ecoagent_attach_documents','Select approved exact files in a draft 
  approvals.consume(args.approval,{session:args.session,action:'document-attach',digest:p.digest});
  const docs=[];try{for(const id of args.documents)docs.push(vault.get(id));return await live.attachDocuments(args.session,args.snapshot,args.element,docs)}finally{for(const d of docs)d.buffer.fill(0)}
 }));
-server.tool('ecoagent_prepare_submission','Prepare exact static POST form for one local approval; no submission. Only authorized institutional applications.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_prepare_submission',async()=>{
+server.tool('ecoagent_prepare_submission','Prepare exact native POST form for one local approval; no submission. Dynamic drafts must match the authorized request body. Only authorized applications.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_prepare_submission',async()=>{
  await ensureLocalUI();const plan=await live.submissionPlan(args.session,args.snapshot,args.element);
  const digest=createHash('sha256').update(JSON.stringify(plan)).digest('hex');
  const description='Submit '+plan.url+' to '+plan.action+' ('+plan.fieldCount+' fields)'+(plan.demo?' OFFLINE TEST ONLY':'');
@@ -186,7 +186,7 @@ server.tool('ecoagent_prepare_submission','Prepare exact static POST form for on
  const a=approvals.request({session:args.session,action:'form-submit',description,digest});
  return {approval:a.id,state:a.state,expires:a.expires,target:plan.action,demo:plan.demo};
 }));
-server.tool('ecoagent_submit_form','Execute one locally approved exact static POST form. Never retry automatically; response does not confirm application.',{...liveRef,approval:sessionId},{readOnlyHint:false,destructiveHint:true,openWorldHint:true},async(args)=>exclusive('ecoagent_submit_form',async()=>{
+server.tool('ecoagent_submit_form','Execute one locally approved native POST form. Dynamic request body must match approval. Never retry automatically; response does not confirm application.',{...liveRef,approval:sessionId},{readOnlyHint:false,destructiveHint:true,openWorldHint:true},async(args)=>exclusive('ecoagent_submit_form',async()=>{
  const plan=await live.submissionPlan(args.session,args.snapshot,args.element);
  const digest=createHash('sha256').update(JSON.stringify(plan)).digest('hex');
  approvals.consume(args.approval,{session:args.session,action:'form-submit',digest});
