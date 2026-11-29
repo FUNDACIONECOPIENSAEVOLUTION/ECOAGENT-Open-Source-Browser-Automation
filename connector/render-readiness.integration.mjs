@@ -1,3 +1,4 @@
+import {approvedStaticDependency} from './dynamic-asset-policy.mjs';
 import {humanVerificationVisible} from './human-verification.mjs';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
@@ -22,5 +23,21 @@ try{
  assert.equal(await humanVerificationVisible(page),false);
  assert.equal(await page.locator('#project').inputValue(),'Preserve this draft');
  console.log('SYNTHETIC HUMAN VERIFICATION DETECTION AND DRAFT PRESERVATION OK');
+ // Synthetic cross-origin dependency fixture: all bytes are supplied offline.
+ const dependencyPage=await browser.newPage();
+ const site='https://example.org',cdn='https://cdn.example.com';let accepted=0,denied=0;
+ await dependencyPage.route('**/*',async route=>{
+  const request=route.request();
+  if(request.url()===site+'/fixture')return route.fulfill({contentType:'text/html',body:'<main id="app"></main><script src="https://cdn.example.com/form.js?v=1"></script><script src="https://unapproved.example.com/other.js"></script>'});
+  if(approvedStaticDependency(request.url(),site,request.method(),request.resourceType(),[site,cdn])){
+   accepted++;return route.fulfill({contentType:'application/javascript',body:'document.querySelector("#app").innerHTML="<label>Project <input required></label><button>Next</button>"'});
+  }
+  denied++;return route.abort();
+ });
+ await dependencyPage.goto(site+'/fixture');
+ const result=await observeRender(dependencyPage,200,()=>denied);
+ assert.equal(result.state,'controls_visible');assert.equal(result.controls,2);assert.equal(accepted,1);assert.ok(denied>=1);
+ await dependencyPage.close();
+ console.log('OFFLINE APPROVED STATIC DEPENDENCY RENDER OK');
  console.log('DELAYED DYNAMIC FORM AND BLOCKED TEMPLATE READINESS OK');
 }finally{await browser.close()}
