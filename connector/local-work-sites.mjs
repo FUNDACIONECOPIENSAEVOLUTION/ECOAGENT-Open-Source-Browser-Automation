@@ -16,3 +16,5 @@ export function createLocalWorkSites({verify=resolvePublic,limit=maxLocalSites}=
   remove(origin){if(!sites.has(origin))throw Error('Unknown work site');sites.delete(origin);return list()}
  };
 }
+
+export const localWorkSites=createLocalWorkSites();
