@@ -1,5 +1,6 @@
 // Exact allowlist: do not return exception text, paths, URLs or credentials.
 const codes=new Map([
+ ['Unsupported submission target','submission_target_unsupported'],
  ['Field value exceeds maximum length','field_length_exceeded'],
  ['Human verification required','human_verification_required'],
  ['Attachment file type not accepted','attachment_type_not_accepted'],['Duplicate filenames','attachment_duplicate_filename'],['Invalid attachment','attachment_invalid'],['Invalid file input','attachment_input_unavailable'],['Draft required','draft_required'],
