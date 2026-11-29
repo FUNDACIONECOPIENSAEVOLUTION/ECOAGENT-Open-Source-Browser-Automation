@@ -110,21 +110,27 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   await assertSafePage(s);
   if(s.localView||!s.draftMode&&!s.demo||s.dynamicDraft||s.dynamicDemo||s.status!==200)throw new StaleReferenceError('Static draft required');
   const r=findRef(ref,s.snapshot,s.refs,element);
-  const f=await r.handle.evaluate(async e=>{
-   const form=e.form;if(!e.isConnected||e.disabled||e.type!=='submit'||!form||!form.checkValidity()||e.hasAttribute('formaction')||e.hasAttribute('formmethod')||e.hasAttribute('formenctype')||e.hasAttribute('formtarget')||form.noValidate||e.formNoValidate)return null;
-   if(form.target&&form.target!=='_self')return null;
+  let f;
+  try{f=await r.handle.evaluate(async e=>{
+   const form=e.form;
+   if(!e.isConnected||e.disabled||e.type!=='submit'||!form)return {blocked:'Submission control unavailable'};
+   if(!form.checkValidity())return {blocked:'Submission form invalid'};
+   if(e.hasAttribute('formaction')||e.hasAttribute('formmethod')||e.hasAttribute('formenctype')||e.hasAttribute('formtarget')||form.noValidate||e.formNoValidate||form.target&&form.target!=='_self')return {blocked:'Unsupported submission target'};
    // Some public sites indicate required fields only in their labels or ARIA.
    for(const field of Array.from(form.elements)){
     if(field.disabled||!['INPUT','TEXTAREA','SELECT'].includes(field.tagName)||['hidden','submit','reset','button','image'].includes(field.type)||!field.getClientRects().length)continue;
     const label=Array.from(field.labels||[]).map(l=>{const c=l.cloneNode(true);c.querySelectorAll('input,textarea,select,button').forEach(n=>n.remove());return c.textContent||''}).join(' ');
     const hinted=field.getAttribute('aria-required')==='true'||/^\s*\*/.test(field.getAttribute('aria-label')||label);
-    if(hinted&&!field.required&&(field.type==='file'?!field.files.length:field.type==='checkbox'||field.type==='radio'?!field.checked:!field.value.trim()))return null;
+    if(hinted&&!field.required&&(field.type==='file'?!field.files.length:field.type==='checkbox'||field.type==='radio'?!field.checked:!field.value.trim()))return {blocked:'Submission required fields incomplete'};
    }
    const entries=[];for(const [key,value] of new FormData(form,e)){if(typeof value==='string')entries.push([key,value]);else{const hash=await crypto.subtle.digest('SHA-256',await value.arrayBuffer());entries.push([key,value.name,value.size,Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')]);}}
    const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(entries)));
    return {action:form.action,method:form.method,enctype:form.enctype,fieldCount:entries.length,digest:Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')};
-  });
-  if(!f||f.method!=='post'||!['multipart/form-data','application/x-www-form-urlencoded'].includes(f.enctype)||readURL(f.action).origin!==s.origin||(s.demo&&f.action!==fixtureSubmit))throw new StaleReferenceError('Unsupported submission target');
+  })}catch{throw new StaleReferenceError('Submission form inspection failed')}
+  if(f?.blocked)throw new StaleReferenceError(f.blocked);
+  if(!f||f.method!=='post'||!['multipart/form-data','application/x-www-form-urlencoded'].includes(f.enctype)||(s.demo&&f.action!==fixtureSubmit))throw new StaleReferenceError('Unsupported submission target');
+  let destination;try{destination=readURL(f.action)}catch{throw new StaleReferenceError('Unsupported submission target')}
+  if(destination.origin!==s.origin)throw new StaleReferenceError('Unsupported submission target');
   return {session:s.id,snapshot:s.snapshot,element,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),...f,demo:s.demo};
  }
  async function run(id,fn){const s=lookup(id);s.active=true;try{return await fn(s)}catch(e){if(!(e instanceof StaleReferenceError))await close();throw e}finally{s.active=false;if(session===s)arm(s)}}
