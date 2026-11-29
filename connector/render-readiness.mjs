@@ -38,3 +38,10 @@ export async function observeRender(page,httpStatus,blocked=()=>0,{waitMs=2500,w
  while(httpStatus===200&&(value.template||!value.controls||(waitForFields&&value.editableFields+value.fileInputs===0))&&Date.now()<end){await new Promise(r=>setTimeout(r,Math.min(200,Math.max(0,end-Date.now()))));value=await sample()}
  return classifyRender({httpStatus,...value,blocked:blocked()});
 }
+
+// Diagnostic failure must not be mistaken for a rendered or validated form.
+// The caller still performs its normal security checks before exposing fields.
+export async function observeRenderSafely(page,httpStatus,blocked,options){
+ try{return await observeRender(page,httpStatus,blocked,options)}
+ catch{return {state:'diagnostic_unavailable',interactionStage:'unavailable',formReady:false,requiresReview:true}}
+}
