@@ -67,12 +67,12 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(rendering){const delayedReason=await manualReason(s);if(delayedReason)return pauseForHuman(s,delayedReason);await assertSafePage(s)}
 
   for(const r of s.refs.values())await r.handle.dispose().catch(()=>{});s.refs.clear();s.snapshot=randomUUID();
-  const fields=[];const nodes=s.draftMode||s.demo?await formSnapshotNodes(s.page,{includeFilePickers:!!s.dynamicDraft}):await s.page.locator('input,textarea,select,button,a[href],img[alt],[role=button],[role=menuitem]').elementHandles();
+  const fields=[];const nodes=s.draftMode||s.demo?await formSnapshotNodes(s.page,{includeFilePickers:!!s.draftMode}):await s.page.locator('input,textarea,select,button,a[href],img[alt],[role=button],[role=menuitem]').elementHandles();
   try{
    for(const handle of nodes.slice(0,150)){
     if(fields.length>=60)continue;
     const visibleControl=await handle.isVisible().catch(()=>false);
-    const picker=!visibleControl&&s.dynamicDraft?await handle.evaluate(filePickerPresentation).catch(()=>null):null;
+    const picker=!visibleControl&&s.draftMode?await handle.evaluate(filePickerPresentation).catch(()=>null):null;
     if(!visibleControl&&!picker)continue;
     const info=await handle.evaluate(e=>({tag:e.tagName.toLowerCase(),type:e.type||'',name:e.name||'',label:e.getAttribute('aria-label')||Array.from(e.labels||[]).map(l=>{const copy=l.cloneNode(true);copy.querySelectorAll('input,textarea,select,button').forEach(n=>n.remove());return copy.textContent||''}).join(' ')||e.getAttribute('placeholder')||e.getAttribute('alt')||((e.tagName==='BUTTON'||e.tagName==='A'||e.hasAttribute('role'))?e.innerText:'')||'',autocomplete:e.autocomplete||'',required:!!e.required,ariaRequired:e.getAttribute('aria-required')==='true',maxLength:Number.isInteger(e.maxLength)&&e.maxLength>=0?e.maxLength:null,disabled:!!e.disabled,readOnly:!!e.readOnly,href:e.tagName==='A'?e.href:'',associatedForm:!!e.form,override:e.hasAttribute('formaction')||e.hasAttribute('formmethod')||e.hasAttribute('formenctype')||e.hasAttribute('formtarget')})).catch(()=>null);
     if(!info)continue;
@@ -202,7 +202,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
      try{const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});try{s.postStatus=res.status();if(res.status()>=300&&res.status()<400)return r.fulfill({status:409,contentType:'text/plain',body:'Submission response redirect requires manual review'});return await r.fulfill({response:res})}finally{await res.dispose()}}catch{await r.abort().catch(()=>{});return}
     }
     if(demo){if(r.request().url()===fixtureDownload&&r.request().method()==='GET')return r.fulfill({status:200,headers:{'content-type':'text/plain','content-disposition':'attachment; filename="ecoagent-demo.txt"'},body:sampleDocument});if([fixture,fixtureNext].includes(r.request().url())&&r.request().method()==='GET')return r.fulfill({status:200,contentType:'text/html',body:r.request().url()===fixture?(s.dynamicDemo?dynamicHTML:html):'<html><title>Second page</title><body>Offline navigation successful</body></html>'});return r.abort()}
-    if(allowRenderAsset({raw:req.url(),origin:s.origin,method:req.method(),type:req.resourceType(),approved:approvedAssetOrigins(),demo:s.demo,draftMode:s.draftMode,dynamicDraft:s.dynamicDraft,localView:s.localView,stagedOffline:s.stagedOffline,localInteraction:!!s.localInteraction,handoff:s.handoff,humanAuth:!!s.humanAuth,authenticatedPreviewBlocked:s.authenticatedPreviewBlocked,visualAssetsFrozen:!!s.visualAssetsFrozen})){
+    if(allowRenderAsset({raw:req.url(),origin:s.origin,method:req.method(),type:req.resourceType(),approved:approvedAssetOrigins(),demo:s.demo,draftMode:s.draftMode,dynamicDraft:s.dynamicDraft,localView:s.localView,stagedOffline:s.stagedOffline,localInteraction:!!s.localInteraction,handoff:s.handoff,humanAuth:!!s.humanAuth,authenticatedPreviewBlocked:s.authenticatedPreviewBlocked,visualAssetsFrozen:!!s.visualAssetsFrozen,pageURL:s.page?.url()||''})){
      try{
       const res=await publicFetch(req.url(),{method:'GET',timeout:15000,maxBytes:8*1024*1024});
       try{if(res.status()>=300&&res.status()<400){s.resources.record('redirect_block',req.resourceType(),req.url());return await r.abort()}return await fulfillPublicResponse(r,res)}finally{await res.dispose()}
@@ -318,7 +318,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(blocked)return blocked;
   return navigate(s,r.href);
  }),
- fill:(id,ref,element,value)=>run(id,async s=>{if(!(s.demo||s.draftMode)||s.status!==200)throw new StaleReferenceError('Draft mode required');await assertSafePage(s);const r=findRef(ref,s.snapshot,s.refs,element);validateDraft(r.info,value);if(!await r.handle.evaluate(e=>e.isConnected&&!e.disabled&&!e.readOnly))throw Error('Field changed');if(s.localView)s.stagedOffline=true;s.visualAssetsFrozen=true;if(r.info.tag==='select')await r.handle.selectOption({label:value},{timeout:5000});else await r.handle.fill(value,{timeout:5000});const matches=await r.handle.evaluate((e,v)=>e.isConnected&&(e.tagName==='SELECT'?e.selectedOptions[0]?.label===v:e.value===v),value).catch(()=>false);const state=await inspect(s);return {...state,fieldVerification:{matches,requiresReview:!matches},submitted:false}}),
+ fill:(id,ref,element,value)=>run(id,async s=>{if(!(s.demo||s.draftMode)||s.status!==200)throw new StaleReferenceError('Draft mode required');await assertSafePage(s);const r=findRef(ref,s.snapshot,s.refs,element);validateDraft(r.info,value);if(!await r.handle.evaluate(e=>e.isConnected&&!e.disabled&&!e.readOnly))throw Error('Field changed');if(s.localView||s.dynamicDraft)s.stagedOffline=true;s.visualAssetsFrozen=true;if(r.info.tag==='select')await r.handle.selectOption({label:value},{timeout:5000});else await r.handle.fill(value,{timeout:5000});const matches=await r.handle.evaluate((e,v)=>e.isConnected&&(e.tagName==='SELECT'?e.selectedOptions[0]?.label===v:e.value===v),value).catch(()=>false);const state=await inspect(s);return {...state,fieldVerification:{matches,requiresReview:!matches},submitted:false}}),
  tabs:(id)=>run(id,async s=>({session:s.id,tabs:await Promise.all(s.tabs.map(async(p,i)=>({tab:i+1,active:p===s.page,url:p.url(),title:await p.title()})))})),
  newTab:(id,ref,element)=>run(id,async s=>{
   const r=findRef(ref,s.snapshot,s.refs,element);if(!r.href||s.status!==200)throw new StaleReferenceError('Invalid link');
@@ -376,7 +376,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(sensitiveField(r.info)||r.info.tag!=='input'||!['checkbox','radio'].includes(r.info.type)||(!checked&&r.info.type==='radio'))throw Error('Not an eligible toggle');
   const current=await r.handle.evaluate(e=>({connected:e.isConnected,type:e.type,disabled:e.disabled,readOnly:e.readOnly,checked:e.checked}));
   if(!current.connected||current.disabled||current.readOnly||current.type!==r.info.type)throw Error('Control changed');
-  if(current.checked!==checked){if(s.localView)s.stagedOffline=true;s.visualAssetsFrozen=true;await r.handle.click({timeout:5000})}
+  if(current.checked!==checked){if(s.localView||s.dynamicDraft)s.stagedOffline=true;s.visualAssetsFrozen=true;await r.handle.click({timeout:5000})}
   if(await r.handle.evaluate(e=>e.checked)!==checked)throw Error('Click did not set requested state');
   return {...await inspect(s),checked};
  }),
