@@ -2,7 +2,7 @@ import {localWorkSites,localWorkRequestAllowed} from './local-work-sites.mjs';
 import {humanVerificationVisible} from './human-verification.mjs';
 import {validateFileSelection} from './form-attachment-policy.mjs';
 import {observeRender} from './render-readiness.mjs';
-import {versionedStaticAsset,approvedStaticDependency} from './dynamic-asset-policy.mjs';
+import {allowRenderAsset} from './dynamic-asset-policy.mjs';
 import {publicFetch,fulfillPublicResponse} from './public-network.mjs';
 import {randomUUID} from 'node:crypto';
 import {classifyReadError} from './navigation-diagnostics.mjs';
@@ -179,7 +179,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
      try{const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});try{s.postStatus=res.status();if(res.status()>=300&&res.status()<400)return r.fulfill({status:409,contentType:'text/plain',body:'Submission response redirect requires manual review'});return await r.fulfill({response:res})}finally{await res.dispose()}}catch{await r.abort().catch(()=>{});return}
     }
     if(demo){if(r.request().url()===fixtureDownload&&r.request().method()==='GET')return r.fulfill({status:200,headers:{'content-type':'text/plain','content-disposition':'attachment; filename="ecoagent-demo.txt"'},body:sampleDocument});if([fixture,fixtureNext].includes(r.request().url())&&r.request().method()==='GET')return r.fulfill({status:200,contentType:'text/html',body:r.request().url()===fixture?(s.dynamicDemo?dynamicHTML:html):'<html><title>Second page</title><body>Offline navigation successful</body></html>'});return r.abort()}
-    if(s.dynamicDraft&&(versionedStaticAsset(req.url(),s.origin,req.method(),req.resourceType())||approvedStaticDependency(req.url(),s.origin,req.method(),req.resourceType(),approvedAssetOrigins()))){
+    if(allowRenderAsset({raw:req.url(),origin:s.origin,method:req.method(),type:req.resourceType(),approved:approvedAssetOrigins(),demo:s.demo,draftMode:s.draftMode,dynamicDraft:s.dynamicDraft,localView:s.localView,stagedOffline:s.stagedOffline,localInteraction:!!s.localInteraction,handoff:s.handoff,humanAuth:!!s.humanAuth,authenticatedPreviewBlocked:s.authenticatedPreviewBlocked})){
      try{
       const res=await publicFetch(req.url(),{method:'GET',timeout:15000,maxBytes:8*1024*1024});
       try{if(res.status()>=300&&res.status()<400){s.resources.record('redirect_block',req.resourceType(),req.url());return await r.abort()}return await fulfillPublicResponse(r,res)}finally{await res.dispose()}
