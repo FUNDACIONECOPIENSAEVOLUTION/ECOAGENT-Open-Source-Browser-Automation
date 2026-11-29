@@ -454,7 +454,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(!(s.demo||s.draftMode))throw Error('Draft mode required');
   const fields=await s.page.locator('input,textarea,select').evaluateAll((nodes,dynamic)=>nodes.filter(e=>!e.disabled&&!['hidden','submit','reset','button','image'].includes(e.type)&&(dynamic||e.getClientRects().length)).map(e=>{
    const label=Array.from(e.labels||[]).map(l=>{const c=l.cloneNode(true);c.querySelectorAll('input,textarea,select,button').forEach(n=>n.remove());return c.textContent||''}).join(' ');
-   const requiredHint=e.required||e.getAttribute('aria-required')==='true'||/^\\s*\\*/.test(e.getAttribute('aria-label')||label);
+   const requiredHint=e.required||e.getAttribute('aria-required')==='true'||/^\s*\*/.test(e.getAttribute('aria-label')||label);
    return {required:e.required,requiredHint,filled:e.type==='checkbox'||e.type==='radio'?e.checked:e.type==='file'?e.files.length>0:!!e.value.trim(),valid:e.validity.valid};
   }),s.dynamicDemo);
   return {session:s.id,demo:s.demo,fields,ready:fields.length>0&&fields.every(f=>f.valid&&(!f.requiredHint||f.filled)),submitted:false};
