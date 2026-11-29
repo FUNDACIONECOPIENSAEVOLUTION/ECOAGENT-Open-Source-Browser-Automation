@@ -124,8 +124,14 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     if(hinted&&!field.required&&(field.type==='file'?!field.files.length:field.type==='checkbox'||field.type==='radio'?!field.checked:!field.value.trim()))return {blocked:'Submission required fields incomplete'};
    }
    const entries=[];for(const [key,value] of new FormData(form,e)){if(typeof value==='string')entries.push([key,value]);else{const hash=await crypto.subtle.digest('SHA-256',await value.arrayBuffer());entries.push([key,value.name,value.size,Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')]);}}
-   const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(entries)));
-   return {action:form.action,method:form.method,enctype:form.enctype,fieldCount:entries.length,digest:Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')};
+   const hashEntries=async items=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(items)))),b=>b.toString(16).padStart(2,'0')).join('');
+   // Approval remains bound to all successful controls and file bytes. Only the
+   // duplicate fingerprint ignores known framework CSRF values in hidden inputs.
+   const csrfNames=new Set(['authenticity_token','csrfmiddlewaretoken','_csrf','_csrf_token','csrf_token','__requestverificationtoken']);
+   const controls=Array.from(form.elements);
+   const volatile=new Set(controls.filter(x=>x.tagName==='INPUT'&&x.type==='hidden'&&csrfNames.has(x.name.toLowerCase())&&controls.filter(y=>y.name===x.name).length===1).map(x=>x.name));
+   const stable=entries.map(x=>volatile.has(x[0])&&x.length===2?[x[0],'[csrf]']:x);
+   return {action:form.action,method:form.method,enctype:form.enctype,fieldCount:entries.length,digest:await hashEntries(entries),dedupeDigest:await hashEntries(stable)};
   })}catch{throw new StaleReferenceError('Submission form inspection failed')}
   if(f?.blocked)throw new StaleReferenceError(f.blocked);
   if(!f||f.method!=='post'||!['multipart/form-data','application/x-www-form-urlencoded'].includes(f.enctype)||(s.demo&&f.action!==fixtureSubmit))throw new StaleReferenceError('Unsupported submission target');
