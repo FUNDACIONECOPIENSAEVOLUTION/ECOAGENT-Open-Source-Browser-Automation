@@ -1,3 +1,4 @@
+import {localWorkSites} from './local-work-sites.mjs';
 import {humanVerificationVisible} from './human-verification.mjs';
 import {validateFileSelection} from './form-attachment-policy.mjs';
 import {observeRender} from './render-readiness.mjs';
@@ -6,7 +7,7 @@ import {publicFetch,fulfillPublicResponse} from './public-network.mjs';
 import {randomUUID} from 'node:crypto';
 import {classifyReadError} from './navigation-diagnostics.mjs';
 import {launchBrowser} from './browser-engine.mjs';
-import {approvedAssetOrigins,readURL,requestAllowed,pageOutcome,safeReadRedirect} from './desktop-policy.mjs';
+import {approvedAssetOrigins,readURL,readViewURL,requestAllowed,pageOutcome,safeReadRedirect} from './desktop-policy.mjs';
 import {createResourceDiagnostics} from './resource-diagnostics.mjs';
 import {canDraft,validateDraft,findRef,StaleReferenceError} from './desktop-live-policy.mjs';
 import {sensitiveField} from '../privacy.mjs';
@@ -48,12 +49,13 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
  }
  async function assertSafePage(s){
   if(s.demo)return;
-  const u=readURL(s.page.url());
+  if(s.localView&&!localWorkSites.enabled(s.origin))throw new StaleReferenceError('Public view authorization revoked');
+  const u=readViewURL(s.page.url());
   if(u.origin!==s.origin)throw Error('Origin changed');
   const reason=await manualReason(s);if(reason){await pauseForHuman(s,reason);throw new StaleReferenceError(reason==='authentication_required'?'Authentication screen; manual access required':'Human verification required')}
  }
  async function inspect(s){
-  if(!s.demo){const u=readURL(s.page.url());if(u.origin!==s.origin)throw Error('Origin changed');}
+  if(!s.demo){const u=readViewURL(s.page.url());if(u.origin!==s.origin)throw Error('Origin changed');}
   const reason=await manualReason(s);if(reason)return pauseForHuman(s,reason);
   if(!s.humanAuth){s.handoff=false;s.manualReason=null;}await assertSafePage(s);
   const rendering=(s.dynamicDraft||s.dynamicDemo)?await observeRender(s.page,s.status,()=>Object.entries(s.resources.snapshot().counts).filter(([k])=>/^(policy_block|draft_url_block|redirect_block):/.test(k)).reduce((sum,[,n])=>sum+n,0)):null;
@@ -69,7 +71,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     if(!info)continue;
     const attachment=(s.demo||s.draftMode)&&s.status===200&&info.tag==='input'&&info.type==='file'&&!info.disabled;
     if(!attachment&&sensitiveField(info))continue;
-    const id=randomUUID();let href=null,external=null;if(info.href)try{const u=readURL(info.href);if(u.origin===s.origin&&(!s.demo||u.href===fixtureNext||u.href===fixture))href=u.href;else if(!s.demo&&!s.draftMode&&s.status===200)external=u.href}catch{}
+    const id=randomUUID();let href=null,external=null;if(info.href)try{const u=readViewURL(info.href);if(u.origin===s.origin&&(!s.demo||u.href===fixtureNext||u.href===fixture))href=u.href;else if(!s.demo&&!s.draftMode&&s.status===200)external=u.href}catch{}
     const draft=(s.demo||s.draftMode)&&canDraft(info)&&s.status===200;
     const dynamicControl=(s.dynamicDraft||s.dynamicDemo)&&s.status===200&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>!e.hasAttribute('formaction')&&!e.hasAttribute('formmethod')&&!e.hasAttribute('formtarget')&&!!(e.getAttribute('aria-label')||e.innerText||'').trim());
     const toggle=(s.demo||s.draftMode)&&s.status===200&&info.tag==='input'&&['checkbox','radio'].includes(info.type)&&!info.disabled&&!info.readOnly;
@@ -138,19 +140,23 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(s.demo||s.draftMode||s.status!==200)throw new StaleReferenceError('External research only');
   await assertSafePage(s);
   if(!await r.handle.evaluate((e,url)=>e.isConnected&&e.tagName==='A'&&e.href===url&&!e.hasAttribute('download'),r.external))throw new StaleReferenceError('Link changed');
-  const u=readURL(r.external);if(u.origin===s.origin)throw new StaleReferenceError('Not external');
+  const u=readViewURL(r.external);if(u.origin===s.origin)throw new StaleReferenceError('Not external');
   return u.href;
  }),
  async open(url,demo=false,draftMode=false,dynamicDemo=false,dynamicDraft=false){
-  if(session)throw Error('Close current live session first');const u=readURL(demo?fixture:url);
+  if(session)throw Error('Close current live session first');const u=demo||draftMode?readURL(demo?fixture:url):readViewURL(url);const localView=!demo&&!draftMode&&localWorkSites.enabled(u.origin);
   // Import lazily: health and invalid-input tests work without browser installation.
   const {chromium}=await import('playwright');
   const browser=await launchBrowser(chromium,{headless:!visible,chromiumSandbox:true,timeout:15000,env:Object.fromEntries(Object.entries(process.env).filter(([k])=>!/(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)/i.test(k)))},{fixture:demo});
-  const s={id:randomUUID(),browser,origin:u.origin,demo,draftMode,dynamicDemo:demo&&dynamicDemo,dynamicDraft:!demo&&draftMode&&dynamicDraft,tabs:[],refs:new Map(),active:true,resources:createResourceDiagnostics({dependencyOrigins:!demo&&draftMode&&dynamicDraft})};session=s;
+  const s={id:randomUUID(),browser,origin:u.origin,localView,demo,draftMode,dynamicDemo:demo&&dynamicDemo,dynamicDraft:!demo&&draftMode&&dynamicDraft,tabs:[],refs:new Map(),active:true,resources:createResourceDiagnostics({dependencyOrigins:!demo&&draftMode&&dynamicDraft})};session=s;
   try{
-   const c=await browser.newContext({acceptDownloads:demo,serviceWorkers:'block',javaScriptEnabled:s.dynamicDemo||s.dynamicDraft||(!demo&&!draftMode)});
+   const c=await browser.newContext({acceptDownloads:demo,serviceWorkers:'block',javaScriptEnabled:!s.localView&&(s.dynamicDemo||s.dynamicDraft||(!demo&&!draftMode))});
    await c.route('**/*',async r=>{
     const req=r.request();
+    if(s.localView){
+     if(!localWorkSites.enabled(s.origin)||!requestAllowed(req.url(),s.origin,req.method())||req.postDataBuffer()!==null)return r.abort();
+     try{const res=await publicFetch(req.url(),{method:req.method(),timeout:15000,maxBytes:8*1024*1024});try{if(res.status()>=300&&res.status()<400)return await r.abort();return await fulfillPublicResponse(r,res)}finally{await res.dispose()}}catch{return r.abort().catch(()=>{})}
+    }
     if(s.stagedOffline&&!demo){s.resources.record('policy_block',req.resourceType());return r.abort()}
     if(s.humanAuth&&Date.now()<s.humanAuth.expires&&s.humanAuth.permit.consume({url:req.url(),method:req.method(),main:req.isNavigationRequest()&&req.frame()===s.page.mainFrame()})){
      try{
@@ -187,6 +193,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   }catch(e){await close();throw e}finally{s.active=false;if(session===s)arm(s)}
  },
  humanTake:(id,renew=false)=>run(id,async s=>{
+  if(s.localView)throw new StaleReferenceError('Public view only');
   if(!visible)throw new StaleReferenceError('Visible browser required');
   const needsAuth=!s.demo&&await authenticationRequired(s);
   if(renew&&(!needsAuth||!s.handoff||!canRenewAuthPermit(s.humanAuth)))throw new StaleReferenceError('Authentication renewal unavailable');
@@ -267,14 +274,14 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
  }),
  reload:(id,discard=false)=>run(id,async s=>{
   const blocked=await navigationGuard(s,discard);if(blocked)return blocked;
-  const u=readURL(s.page.url());if(u.origin!==s.origin)throw Error('Origin changed');
+  const u=readViewURL(s.page.url());if(u.origin!==s.origin)throw Error('Origin changed');
   const r=await s.page.reload({waitUntil:'domcontentloaded',timeout:20000});return {...await recordNavigation(s,r),reloaded:true,submitted:false};
  }),
  history:(id,direction,discard=false)=>run(id,async s=>{
   const blocked=await navigationGuard(s,discard);if(blocked)return blocked;
   if(!['back','forward'].includes(direction))throw Error('Invalid history direction');
   const r=await (direction==='back'?s.page.goBack({waitUntil:'domcontentloaded',timeout:20000}):s.page.goForward({waitUntil:'domcontentloaded',timeout:20000}));
-  const u=readURL(s.page.url());if(u.origin!==s.origin)throw Error('Origin changed');
+  const u=readViewURL(s.page.url());if(u.origin!==s.origin)throw Error('Origin changed');
   if(!r)return {...await inspect(s),history:direction,navigationConfirmed:false,submitted:false};
   return {...await recordNavigation(s,r),history:direction,navigationConfirmed:true,submitted:false};
  }),
@@ -379,7 +386,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   const entry=s.lastSubmission;
   if(!entry.attempted||entry.httpStatus===null)return {...entry,evidenceAvailable:false};
   await assertSafePage(s);
-  const url=readURL(s.page.url());if(url.href!==entry.endpoint)return {...entry,evidenceAvailable:false,reason:'page_changed'};
+  const url=readViewURL(s.page.url());if(url.href!==entry.endpoint)return {...entry,evidenceAvailable:false,reason:'page_changed'};
   const title=(await s.page.title()).slice(0,300);
   const body=(await s.page.locator('body').innerText({timeout:5000})).slice(0,12000);
   return {...entry,evidenceAvailable:true,title,text:body,evidenceSHA256:createHash('sha256').update(JSON.stringify([url.href,title,body])).digest('hex'),confirmed:false,submitted:false};
