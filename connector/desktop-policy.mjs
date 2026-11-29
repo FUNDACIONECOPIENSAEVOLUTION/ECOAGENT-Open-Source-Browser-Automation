@@ -13,6 +13,7 @@ export let origins=Object.freeze([...baseline]);
 export function domainCatalog(){return reviewed.map(origin=>({origin,enabled:enabled.has(origin),...(assetCandidates.includes(origin)?{purpose:'static-assets'}:{})}))}
 export function enableDomains(list){if(!Array.isArray(list)||!list.length||list.length>reviewed.length||new Set(list).size!==list.length||list.some(origin=>!reviewed.includes(origin)))throw Error('Site not in reviewed catalog');for(const origin of list)enabled.add(origin);origins=Object.freeze([...baseline,...candidates.filter(x=>enabled.has(x))]);return domainCatalog()}
 export function enableDomain(origin){return enableDomains([origin])}
+export function disableDomains(list){if(!Array.isArray(list)||!list.length||list.length>reviewed.length||new Set(list).size!==list.length||list.some(origin=>!reviewed.includes(origin)))throw Error('Site not in reviewed catalog');for(const origin of list)enabled.delete(origin);origins=Object.freeze([...baseline,...candidates.filter(x=>enabled.has(x))]);return domainCatalog()}
 export function restoreChildDomains(raw){if(!raw)return;const list=JSON.parse(raw);if(!Array.isArray(list)||list.length>reviewed.length||list.some(x=>!reviewed.includes(x)))throw Error('Invalid child domain list');for(const origin of list)enableDomain(origin)}
 export function readURL(raw){
  const u=new URL(raw);

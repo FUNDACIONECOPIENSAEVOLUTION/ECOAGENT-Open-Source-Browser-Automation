@@ -83,3 +83,20 @@ test('Studio pending cancellation is local, capability scoped and cannot cancel 
 });
 
 test('Studio domain feedback verifies server state and provides accessible visual status',async()=>{let enabled=false;const site='https://www.comeet.com';const list=()=>[{origin:site,enabled}];const ui=await startApprovalUI(createApprovals(),{port:0,domains:{list,enable:origin=>{assert.equal(origin,site);enabled=true;return list()}}});try{const html=await (await fetch(ui.url)).text();assert.match(html,/data-state=authorized/);assert.match(html,/aria-live="polite"/);assert.match(html,/id="domainEnableAll"/);assert.match(html,/Autorizar todos/);assert.match(html,/El servidor no confirmó/);assert.equal((await (await fetch(ui.url+'/domains')).json())[0].enabled,false);const r=await fetch(ui.url+'/domains/enable',{method:'POST',headers:{Origin:new URL(ui.url).origin,'Content-Type':'application/json'},body:JSON.stringify({origin:site})});assert.equal(r.status,200);assert.deepEqual(await r.json(),[{origin:site,enabled:true}]);assert.deepEqual(await (await fetch(ui.url+'/domains')).json(),[{origin:site,enabled:true}])}finally{await ui.close()}});
+
+test('Studio prioritizes local approvals and bulk controls; catalog revoke requires local capability',async()=>{
+ const site='https://www.comeet.com';let enabled=true;const list=()=>[{origin:site,enabled}];
+ const ui=await startApprovalUI(createApprovals(),{port:0,domains:{list,disableBatch:origins=>{assert.deepEqual(origins,[site]);enabled=false;return list()}}});
+ try{
+  const html=await (await fetch(ui.url)).text();
+  assert.ok(html.indexOf('id="pendingTitle"')<html.indexOf('id="domainEnableAll"'));
+  assert.ok(html.indexOf('id="domainEnableAll"')<html.indexOf('id="directPair"'));
+  assert.ok(html.indexOf('id="addAll"')<html.indexOf('id="directPair"'));
+  assert.match(html,/id="file" type="file" multiple/);assert.match(html,/id="removeAll"/);assert.match(html,/id="domainDisableAll"/);
+  const origin=new URL(ui.url).origin,route='/domains/disable-batch',post={method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({origins:[site]})};
+  assert.equal((await fetch(origin+route,post)).status,404);
+  assert.equal((await fetch(ui.url+route,{...post,headers:{...post.headers,Origin:'https://example.org'}})).status,403);assert.equal(enabled,true);
+  assert.equal((await fetch(ui.url+route,post)).status,200);
+  assert.equal((await (await fetch(ui.url+'/domains')).json())[0].enabled,false);
+ }finally{await ui.close()}
+});
