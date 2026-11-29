@@ -1,3 +1,4 @@
+import {reviewedEntryRequest} from './public-entry-routes.mjs';
 import {formSnapshotNodes} from './form-snapshot-order.mjs';
 import {buttonRole} from './form-control-diagnostics.mjs';
 import {localWorkSites,localWorkRequestAllowed} from './local-work-sites.mjs';
@@ -9,7 +10,7 @@ import {publicFetch,fulfillPublicResponse} from './public-network.mjs';
 import {randomUUID} from 'node:crypto';
 import {classifyReadError} from './navigation-diagnostics.mjs';
 import {launchBrowser} from './browser-engine.mjs';
-import {approvedAssetOrigins,readURL,readViewURL,requestAllowed,pageOutcome,safeReadRedirect} from './desktop-policy.mjs';
+import {approvedAssetOrigins,origins,readURL,readReviewedNavigationURL,readViewURL,requestAllowed,pageOutcome,safeReadRedirect} from './desktop-policy.mjs';
 import {createResourceDiagnostics} from './resource-diagnostics.mjs';
 import {canDraft,validateDraft,findRef,StaleReferenceError} from './desktop-live-policy.mjs';
 import {sensitiveField} from '../privacy.mjs';
@@ -188,7 +189,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
      }catch{s.resources.record('upstream_error',req.resourceType(),req.url());return await r.abort().catch(()=>{})}
     }
     if(!requestAllowed(req.url(),s.origin,req.method())){s.resources.record('policy_block',req.resourceType(),req.url());return r.abort()}
-    if(s.draftMode){try{readURL(req.url())}catch{s.resources.record('draft_url_block',req.resourceType(),req.url());return r.abort()}}
+    if(s.draftMode){try{if(!reviewedEntryRequest({raw:req.url(),approved:origins,origin:s.origin,method:req.method(),type:req.resourceType(),main:req.isNavigationRequest()&&req.frame()===s.page.mainFrame(),body:req.postDataBuffer()}))readURL(req.url())}catch{s.resources.record('draft_url_block',req.resourceType(),req.url());return r.abort()}}
     try{const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});try{if(res.status()>=300&&res.status()<400&&res.status()!==304){const next=safeReadRedirect(res.headers().location,req.url(),s.origin,res.status(),req.method());if(!next){s.resources.record('redirect_block',req.resourceType(),req.url());return await r.fulfill({status:403,contentType:'text/plain',body:'Read redirect blocked by origin or URL policy'})}let hops=0;for(let prev=req.redirectedFrom();prev;prev=prev.redirectedFrom())hops++;if(hops>=4)return await r.fulfill({status:508,contentType:'text/plain',body:'Read redirect limit reached'});return await r.fulfill({response:res,headers:{...res.headers(),location:next}})}return await r.fulfill({response:res})}finally{await res.dispose()}}catch(error){s.resources.record('upstream_error',req.resourceType(),req.url());if(req.isNavigationRequest()){const diagnostic=classifyReadError(error);await r.fulfill({status:diagnostic==='upstream_timeout'?504:502,contentType:'text/plain',body:'ECOAGENT read diagnostic: '+diagnostic}).catch(()=>r.abort().catch(()=>{}))}else await r.abort().catch(()=>{})}
    });
    await c.routeWebSocket('**/*',ws=>ws.close());
@@ -239,7 +240,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     if(!await handle.isVisible().catch(()=>false))continue;
     const info=await handle.evaluate(e=>({tag:'a',type:'',name:'',label:(e.getAttribute('aria-label')||e.innerText||e.querySelector('img[alt]')?.alt||'').trim().replace(/\s+/g,' ').slice(0,160),href:e.href,download:e.hasAttribute('download')})).catch(()=>null);
     if(!info||info.download||!info.label.toLowerCase().includes(needle)||sensitiveField(info))continue;
-    let href=null,external=null;try{const u=readURL(info.href);if(u.origin===s.origin&&(!s.demo||[fixture,fixtureNext].includes(u.href)))href=u.href;else if(!s.demo&&!s.draftMode&&s.status===200&&u.origin!==s.origin)external=u.href;else continue}catch{continue}
+    let href=null,external=null;try{const u=readReviewedNavigationURL(info.href);if(u.origin===s.origin&&(!s.demo||[fixture,fixtureNext].includes(u.href)))href=u.href;else if(!s.demo&&!s.draftMode&&s.status===200&&u.origin!==s.origin)external=u.href;else continue}catch{continue}
     const ref=randomUUID();s.refs.set(ref,{handle,info,href,external});retained.add(handle);
     actionable.push({id:ref,label:info.label,tag:'a',follow:true,...(external?{externalOrigin:new URL(external).origin}:{}),inViewport:await handle.evaluate(e=>{const r=e.getBoundingClientRect();return r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth})});
    }
