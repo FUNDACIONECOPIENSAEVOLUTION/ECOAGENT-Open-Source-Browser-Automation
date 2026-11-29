@@ -7,7 +7,7 @@ function safeLink(e,origin){try{if(e.tag!=='a'||typeof e.url!=='string'||e.url.l
 // Read-only first integration. A local operator chooses the active tab and whether to share labels.
 export function createDirectQueue({clock=Date.now,ttl=300000,limit=20}={}){
  const jobs=new Map(),expired=new Map();let lastPoll=null;const key=randomBytes(32).toString('hex');
- function clean(){const now=clock();for(const [id,j] of jobs)if(now>=j.expires){if(['pending','running'].includes(j.status)){expired.set(id,{id,origin:j.origin,status:'expired',expires:j.expires,result:null,diagnostic:{reason:j.status==='running'?'execution_unconfirmed':'not_claimed',requestedAt:j.requestedAt,claimedAt:j.claimedAt??null,automaticRetry:false}})}jobs.delete(id)}for(const [id,j] of expired)if(now>=j.expires+900000)expired.delete(id);while(expired.size>100)expired.delete(expired.keys().next().value)}
+ function clean(){const now=clock();for(const [id,j] of jobs)if(now>=j.expires){if(['pending','running'].includes(j.status)){expired.set(id,{id,origin:j.origin,operation:j.steps[0].op,status:'expired',expires:j.expires,result:null,diagnostic:{reason:j.status==='running'?'execution_unconfirmed':'not_claimed',requestedAt:j.requestedAt,claimedAt:j.claimedAt??null,priorReason:diagnostic(j).reason,automaticRetry:false}})}jobs.delete(id)}for(const [id,j] of expired)if(now>=j.expires+900000)expired.delete(id);while(expired.size>100)expired.delete(expired.keys().next().value)}
  function diagnostic(j){
   const p=lastPoll, fresh=p&&clock()-p.at<=90000;
   let reason='awaiting_extension';
@@ -36,7 +36,8 @@ export function createDirectQueue({clock=Date.now,ttl=300000,limit=20}={}){
   authenticate(value){const a=Buffer.from(typeof value==='string'?value:''),b=Buffer.from('Bearer '+key);return a.length===b.length&&timingSafeEqual(a,b)},
   enqueue(origin,direction){clean();const v=validateJob({origin,steps:[{op:'inspect'}]});if(direction!==undefined){if(!['up','down'].includes(direction))throw Error('Invalid scroll direction');v.steps=[{op:'scroll',direction}];}if(new URL(v.origin).protocol!=='https:')throw Error('HTTPS required');if(jobs.size>=limit)throw Error('Queue full');const j={id:randomUUID(),...v,status:'pending',requestedAt:clock(),expires:clock()+ttl};jobs.set(j.id,j);return summary(j)},
   open(url){clean();const u=readURL(url);if(jobs.size>=limit)throw Error('Queue full');const j={id:randomUUID(),origin:u.origin,steps:[{op:'open',url:u.href}],status:'pending',requestedAt:clock(),expires:clock()+ttl};jobs.set(j.id,j);return summary(j)},
-  activity(){clean();return [...jobs.values()].reverse().map(j=>({id:j.id,origin:j.origin,operation:j.steps[0].op,status:j.status,expires:j.expires}))},
+  activity(){clean();return [...[...jobs.values()].map(j=>({id:j.id,origin:j.origin,operation:j.steps[0].op,status:j.status,expires:j.expires,diagnostic:diagnostic(j)})),...[...expired.values()].map(({id,origin,operation,status,expires,diagnostic})=>({id,origin,operation,status,expires,diagnostic}))].sort((a,b)=>b.diagnostic.requestedAt-a.diagnostic.requestedAt)},
+  cancelPending(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='cancelled';j.finishedAt=clock();return {ok:true}},
   pending(){clean();return [...jobs.values()].filter(j=>j.status==='pending').map(({id,origin,steps})=>({id,origin,steps}))},
   status(id){clean();return expired.get(id)||summary(get(id))},
   claim(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='running';j.claimedAt=clock();return {ok:true}},
