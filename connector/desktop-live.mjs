@@ -4,7 +4,7 @@ import {buttonRole} from './form-control-diagnostics.mjs';
 import {localWorkSites,localWorkRequestAllowed} from './local-work-sites.mjs';
 import {humanVerificationVisible} from './human-verification.mjs';
 import {validateFileSelection} from './form-attachment-policy.mjs';
-import {observeRender} from './render-readiness.mjs';
+import {observeRenderSafely} from './render-readiness.mjs';
 import {allowRenderAsset} from './dynamic-asset-policy.mjs';
 import {publicFetch,fulfillPublicResponse} from './public-network.mjs';
 import {randomUUID} from 'node:crypto';
@@ -61,7 +61,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(!s.demo){const u=readViewURL(s.page.url());if(u.origin!==s.origin)throw Error('Origin changed');}
   const reason=await manualReason(s);if(reason)return pauseForHuman(s,reason);
   if(!s.humanAuth){s.handoff=false;s.manualReason=null;}await assertSafePage(s);
-  const rendering=(s.draftMode||s.dynamicDemo||!s.demo||s.localView)?await observeRender(s.page,s.status,()=>Object.entries(s.resources.snapshot().counts).filter(([k])=>/^(policy_block|draft_url_block|redirect_block):/.test(k)).reduce((sum,[,n])=>sum+n,0),{waitForFields:!!s.dynamicDraft}):null;
+  const rendering=(s.draftMode||s.dynamicDemo||!s.demo||s.localView)?await observeRenderSafely(s.page,s.status,()=>Object.entries(s.resources.snapshot().counts).filter(([k])=>/^(policy_block|draft_url_block|redirect_block):/.test(k)).reduce((sum,[,n])=>sum+n,0),{waitForFields:!!s.dynamicDraft}):null;
   // A delayed page can reveal authentication fields; re-check before exposing metadata.
   if(rendering){const delayedReason=await manualReason(s);if(delayedReason)return pauseForHuman(s,delayedReason);await assertSafePage(s)}
 
