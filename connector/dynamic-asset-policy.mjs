@@ -24,3 +24,22 @@ export function approvedStaticDependency(raw,origin,method,type,approved){
   return extension.test(u.pathname);
  }catch{return false}
 }
+
+// Fixed shape categories only, never emit paths, keys, parameter values or tokens.
+export function staticQueryShape(raw,type){
+ try{
+  const u=publicURL(raw);
+  if(!['script','stylesheet','font','image'].includes(type))return 'not_static';
+  const ext={script:/\.(js|mjs)$/i,stylesheet:/\.css$/i,font:/\.(woff2?|ttf|otf)$/i,image:/\.(png|jpe?g|webp|svg|gif|ico)$/i}[type];
+  if(!ext.test(u.pathname))return 'nonstandard_asset_path';
+  if(u.hash)return 'fragment_present';
+  if(!u.search)return 'no_query';
+  if(u.search.length>256)return 'query_too_long';
+  if(/^\?[0-9]{1,20}$/.test(u.search))return 'bare_numeric_version';
+  const entries=[...u.searchParams];
+  if(entries.length>4)return 'too_many_parameters';
+  if(entries.some(([key])=>!/^(v|ver|version|rev|hash|t|ts|_)$/i.test(key)))return 'unreviewed_parameter';
+  if(entries.some(([,value])=>!/^[a-zA-Z0-9._-]{1,80}$/.test(value)))return 'nonstandard_parameter_value';
+  return 'recognized_version';
+ }catch{return 'invalid_public_url'}
+}
