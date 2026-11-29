@@ -1,3 +1,4 @@
+import {validateAttachmentSelection} from './attachment-policy.mjs';
 import {fetchPublicRoute,fulfillPublicResponse,publicFetch} from './public-network.mjs';
 import {randomUUID} from 'node:crypto';
 import {classifyReadError} from './navigation-diagnostics.mjs';
@@ -103,7 +104,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   return {session:s.id,snapshot:s.snapshot,element,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),...f,demo:s.demo};
  }
  async function run(id,fn){const s=lookup(id);s.active=true;try{return await fn(s)}catch(e){if(!(e instanceof StaleReferenceError))await close();throw e}finally{s.active=false;if(session===s)arm(s)}}
- return {
+ const api={
  // Cross-origin research is opened in a fresh anonymous session; never changes the source or its routing policy.
  externalLink:(id,ref,element)=>run(id,async s=>{
   const r=findRef(ref,s.snapshot,s.refs,element);
@@ -337,33 +338,29 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   return {...await inspect(s),checked};
  }),
  attachmentTarget:(id,ref,element)=>run(id,async s=>{
-  if(!(s.demo||s.draftMode)||s.status!==200)throw Error('Static draft required');
+  if(!(s.demo||s.draftMode)||s.status!==200||s.dynamicDraft||s.dynamicDemo)throw new StaleReferenceError('Static draft required');
   const r=findRef(ref,s.snapshot,s.refs,element);
   if(r.info.tag!=='input'||r.info.type!=='file'||r.info.disabled||!await r.handle.evaluate(e=>e.isConnected&&e.type==='file'&&!e.disabled))throw Error('Invalid file input');
   return {session:s.id,snapshot:s.snapshot,element,url:s.page.url(),tab:s.tabs.indexOf(s.page)+1,label:String(r.info.label).trim().slice(0,160),existingFiles:await r.handle.evaluate(e=>e.files.length),multiple:await r.handle.evaluate(e=>e.multiple),accept:await r.handle.evaluate(e=>e.accept)};
  }),
- attachDocument:(id,ref,element,document)=>run(id,async s=>{
-  if(!(s.demo||s.draftMode)||s.status!==200)throw Error('Static draft required');
-  const r=findRef(ref,s.snapshot,s.refs,element);
-  if(r.info.tag!=='input'||r.info.type!=='file'||r.info.disabled||!await r.handle.evaluate(e=>e.isConnected&&e.type==='file'&&!e.disabled))throw Error('Invalid file input');
-  await r.handle.setInputFiles({name:document.name,mimeType:document.mimeType,buffer:document.buffer},{timeout:10000});
-  const f=await r.handle.evaluate(e=>({count:e.files.length,name:e.files[0]?.name,size:e.files[0]?.size}));
-  if(f.count!==1||f.name!==document.name||f.size!==document.size)throw Error('Attachment mismatch');
-  return {attached:true,submitted:false,document:document.id,name:f.name,size:f.size,sha256:document.sha256};
- }),
+ attachDocument:async(id,ref,element,document)=>{
+  const result=await api.attachDocuments(id,ref,element,[document]);const f=result.files[0];
+  return {...result,document:document.id,name:f.name,size:f.size,sha256:f.sha256};
+ },
  attachDocuments:(id,ref,element,documents)=>run(id,async s=>{
   await assertSafePage(s);
-  if(!(s.demo||s.draftMode)||s.status!==200)throw new StaleReferenceError('Draft required');
+  if(!(s.demo||s.draftMode)||s.status!==200||s.dynamicDraft||s.dynamicDemo)throw new StaleReferenceError('Static draft required');
   const r=findRef(ref,s.snapshot,s.refs,element);
-  if(r.info.tag!=='input'||r.info.type!=='file'||!Array.isArray(documents)||documents.length<1||documents.length>4)throw new StaleReferenceError('Invalid attachment');
-  const state=await r.handle.evaluate(e=>({valid:e.isConnected&&e.type==='file'&&!e.disabled,multiple:e.multiple,count:e.files.length}));
-  if(!state.valid||(documents.length>1&&!state.multiple)||state.count)throw new StaleReferenceError('Input unavailable, single-file only or already populated');
-  try{await r.handle.setInputFiles(documents.map(d=>({name:d.name,mimeType:d.mimeType,buffer:d.buffer})),{timeout:10000})}catch{throw Error('Attachment selection failed')}
+  if(r.info.tag!=='input'||r.info.type!=='file')throw new StaleReferenceError('Invalid file input');
+  const state=await r.handle.evaluate(e=>({valid:e.isConnected&&e.type==='file'&&!e.disabled,multiple:e.multiple,existingFiles:e.files.length,accept:e.accept}));
+  if(!state.valid)throw new StaleReferenceError('Invalid file input');
+  try{validateAttachmentSelection(state,documents)}catch(e){throw new StaleReferenceError(e.message)}
+  try{await r.handle.setInputFiles(documents.map(d=>({name:d.name,mimeType:d.mimeType,buffer:d.buffer})),{timeout:10000})}catch{throw new StaleReferenceError('Attachment selection failed')}
   let files;try{files=await r.handle.evaluate(async e=>Promise.all(Array.from(e.files,async f=>{
    const digest=await crypto.subtle.digest('SHA-256',await f.arrayBuffer());
    return {name:f.name,size:f.size,sha256:Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')};
-  })))}catch{throw Error('Attachment browser digest failed')}
-  if(files.length!==documents.length||files.some((f,i)=>f.name!==documents[i].name||f.size!==documents[i].size||f.sha256!==documents[i].sha256))throw Error('Attachment verification failed');
+  })))}catch{await r.handle.setInputFiles([]).catch(()=>{});throw new StaleReferenceError('Attachment browser digest failed')}
+  if(files.length!==documents.length||files.some((f,i)=>f.name!==documents[i].name||f.size!==documents[i].size||f.sha256!==documents[i].sha256)){await r.handle.setInputFiles([]).catch(()=>{});throw new StaleReferenceError('Attachment verification failed')}
   return {attached:true,files,submitted:false,externalUploadConfirmed:false};
  }),
  submissionPlan:(id,ref,element)=>run(id,s=>submissionPlan(s,ref,element)),
@@ -454,5 +451,5 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   return {matches,submitted:false};
  }),
  async close(id){lookup(id);return close()}
- };
+ }; return api;
 }
