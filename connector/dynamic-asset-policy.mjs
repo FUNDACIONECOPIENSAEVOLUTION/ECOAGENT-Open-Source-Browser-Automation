@@ -45,8 +45,12 @@ export function staticQueryShape(raw,type){
 }
 
  // Anonymous public rendering and dynamic drafts share the same reviewed asset permissions.
-export function allowRenderAsset({raw,origin,method,type,approved,demo=false,draftMode=false,dynamicDraft=false,localView=false,stagedOffline=false,localInteraction=false,handoff=false,humanAuth=false,authenticatedPreviewBlocked=false}){
+export function allowRenderAsset({raw,origin,method,type,approved,demo=false,draftMode=false,dynamicDraft=false,localView=false,stagedOffline=false,localInteraction=false,handoff=false,humanAuth=false,authenticatedPreviewBlocked=false,visualAssetsFrozen=false}){
  if(demo||localView||stagedOffline||localInteraction||handoff||humanAuth||authenticatedPreviewBlocked)return false;
- if(draftMode&&!dynamicDraft)return false;
+ // Static drafts keep JavaScript disabled; permit only approved presentation assets before editing.
+ if(draftMode&&!dynamicDraft){
+  if(visualAssetsFrozen||!['stylesheet','font','image'].includes(type))return false;
+  return versionedStaticAsset(raw,origin,method,type)||approvedStaticDependency(raw,origin,method,type,approved);
+ }
  return (dynamicDraft&&versionedStaticAsset(raw,origin,method,type))||approvedStaticDependency(raw,origin,method,type,approved);
 }

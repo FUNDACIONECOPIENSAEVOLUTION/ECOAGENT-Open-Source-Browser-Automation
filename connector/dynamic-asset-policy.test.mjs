@@ -5,3 +5,11 @@ test('allow cache-busted static resources on the same origin only',()=>{assert.e
 test('cross-origin static dependencies require exact approved origin and do not grant navigation or API access',()=>{const cdn='https://cdn.example.com',approved=[origin,cdn];assert.equal(approvedStaticDependency(cdn+'/app.js',origin,'GET','script',approved),true);assert.equal(approvedStaticDependency(cdn+'/app.css?v=3',origin,'GET','stylesheet',approved),true);for(const [url,method,type] of [[cdn+'/app.js?token=secret','GET','script'],[cdn+'/app.js','POST','script'],[cdn+'/form.html','GET','document'],[cdn+'/data.json','GET','xhr'],[cdn+'/app.js','GET','fetch'],['https://cdn.example.com.evil.net/app.js','GET','script'],['https://127.0.0.1/app.js','GET','script']])assert.equal(approvedStaticDependency(url,origin,method,type,approved),false);assert.equal(approvedStaticDependency(cdn+'/app.js',origin,'GET','script',[origin]),false)});
 
 test('public navigation and dynamic drafts use approved static dependencies but not authenticated or staged sessions',()=>{const cdn='https://cdn.example.com',base={raw:cdn+'/app.js',origin,method:'GET',type:'script',approved:[origin,cdn]};assert.equal(allowRenderAsset(base),true);assert.equal(allowRenderAsset({...base,draftMode:true,dynamicDraft:true}),true);for(const override of [{draftMode:true},{demo:true},{localView:true},{handoff:true},{humanAuth:true},{authenticatedPreviewBlocked:true},{stagedOffline:true},{localInteraction:true},{method:'POST'},{type:'document'},{type:'xhr'},{approved:[origin]}])assert.equal(allowRenderAsset({...base,...override}),false)});
+
+
+test('static drafts load only approved visual assets before any field mutation',()=>{
+ const cdn='https://cdn.example.com',base={raw:cdn+'/app.css',origin,method:'GET',type:'stylesheet',approved:[origin,cdn],draftMode:true};
+ assert.equal(allowRenderAsset(base),true);
+ assert.equal(allowRenderAsset({...base,raw:origin+'/app.css?v=2'}),true);
+ for(const x of [{visualAssetsFrozen:true},{type:'script',raw:cdn+'/app.js'},{type:'xhr'},{type:'document'},{method:'POST'},{approved:[origin]},{raw:cdn+'/app.css?token=secret'},{localView:true},{humanAuth:true}])assert.equal(allowRenderAsset({...base,...x}),false);
+});
