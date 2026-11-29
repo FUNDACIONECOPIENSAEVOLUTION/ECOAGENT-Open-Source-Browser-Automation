@@ -1,3 +1,4 @@
+import {fetchPublicRoute,fulfillPublicResponse} from './public-network.mjs';
 import {chromium} from 'playwright';
 import {launchBrowser} from './browser-engine.mjs';
 import {readURL,requestAllowed,cleanLinks,pageOutcome,cleanFields,restoreChildDomains,publicReadRedirect} from './desktop-policy.mjs';
@@ -11,9 +12,9 @@ try{
  await c.route('**/*',async r=>{
   if(!requestAllowed(r.request().url(),u.origin,r.request().method()))return r.abort();
   try{
-   const res=await r.fetch({maxRedirects:0,timeout:15000});
+   const res=await fetchPublicRoute(r,{timeout:15000});
    if(res.status()>=300&&res.status()<400){if(r.request().isNavigationRequest()&&r.request().frame()===p.mainFrame())redirect=publicReadRedirect(res.headers().location,r.request().url(),u.origin,res.status(),r.request().method(),visited);await r.fulfill({status:403,contentType:'text/plain',body:'Redirect intercepted by ECOAGENT policy'});}
-   else await r.fulfill({response:res});
+   else await fulfillPublicResponse(r,res);
    await res.dispose();
   }catch{await r.abort().catch(()=>{})}
  });
