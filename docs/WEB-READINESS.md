@@ -96,3 +96,36 @@ para iniciar sesión, incluida navegación entre proveedores. Todo acceso remoto
 al contenido queda pausado; las redirecciones de POST 307/308 no se repiten.
 La prueba automatizada usa exclusivamente cookies y texto sintéticos, nunca
 una cuenta real ni contraseñas. Falta la aceptación Windows/SSO del propietario.
+
+
+## Importación nativa de archivos ChatGPT (candidata, pendiente de aceptación)
+
+El flujo Base64 existente recibió un PDF sintético de 329 bytes y verificó el
+hash SHA-256 en el conector local 0.67.0. La recuperación de bytes del PDF real
+en otra conversación devolvió un error de autorización del host: localizar
+un documento en la biblioteca no equivale a disponer de sus bytes.
+
+La herramienta local nueva `ecoagent_import_chatgpt_file` declara
+`_meta["openai/fileParams"] = ["file"]` y los cuatro campos oficiales del
+objeto de archivo (download_url y file_id obligatorios; mime_type y file_name
+opcionales). Referencia: https://developers.openai.com/plugins/reference
+El host debe entregar una referencia autorizada, no una ruta sandbox inventada.
+Si no aporta file_name se necesita name explícito.
+
+La importación usa GET HTTPS, DNS público fijado y origen exacto permitido,
+sin cookies, credenciales ni redirecciones; 25 MiB como máximo y 20 segundos.
+Por defecto se admite https://files.oaiusercontent.com. Si el host oficial
+entrega otro origen, el propietario debe verificarlo y configurar la lista
+exacta en ECOAGENT_CHATGPT_FILE_ORIGINS (separada por comas); nunca admitir
+comodines ni orígenes de LAN. No registrar URLs firmadas. Se validan extensión,
+firma PDF/OOXML, tamaño y hash en el almacén. La importación no adjunta a un
+formulario ni envía una postulación. Sigue siendo necesaria la autorización
+de la acción externa y la verificación de recibo.
+
+Validación pendiente: CI del nuevo código, instalar en Windows, volver a
+escanear herramientas del plugin, seleccionar un archivo real de la biblioteca
+con autorización del host y comparar tamaño/hash del inventario. Esta
+herramienta se registra en desktop.mjs; no se afirma que el servidor remoto
+de tres herramientas la exponga todavía. Si el host no permite seleccionar
+el archivo, usar el panel local de selección explícita como alternativa.
+Nunca publicar CV ni contenido privado en GitHub para transferirlo.
