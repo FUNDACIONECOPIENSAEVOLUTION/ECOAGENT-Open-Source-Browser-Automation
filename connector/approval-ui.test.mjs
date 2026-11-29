@@ -57,3 +57,27 @@ test('Chrome Direct POST polling retains origin and bearer checks',async()=>{con
 test('mission decisions require local capability and exact origin; revoke prevents next action',async()=>{const {createMissionPolicy}=await import('./mission-policy.mjs');const missions=createMissionPolicy();const m=missions.request({description:'Public research',origins:['https://example.org'],operations:['public-read']});const action={origin:'https://example.org',operation:'public-read',anonymous:true};const ui=await startApprovalUI(createApprovals(),{port:0,missions});try{const origin=new URL(ui.url).origin;const post={method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({id:m.id,allow:true})};assert.match(await (await fetch(ui.url)).text(),/Misiones autorizadas/);assert.equal((await fetch(origin+'/missions/decide',post)).status,404);assert.equal((await fetch(ui.url+'/missions/decide',{...post,headers:{...post.headers,Origin:'https://example.org'}})).status,403);assert.throws(()=>missions.consume(m.id,action));assert.equal((await fetch(ui.url+'/missions/decide',post)).status,200);assert.equal(missions.consume(m.id,action).state,'approved');assert.equal((await fetch(ui.url+'/missions/revoke',post)).status,200);assert.throws(()=>missions.consume(m.id,action));const n=missions.request({description:'Second task',origins:['https://example.org'],operations:['public-read']});missions.decideLocal(n.id,true);assert.equal((await fetch(ui.url+'/missions/stop',{...post,body:'{}'})).status,200);assert.throws(()=>missions.consume(n.id,action))}finally{await ui.close()}});
 
 test('Studio Direct activity is capability scoped and excludes page contents',async()=>{const {createDirectQueue}=await import('./direct-queue.mjs');const direct=createDirectQueue();const j=direct.enqueue('https://example.org');const ui=await startApprovalUI(createApprovals(),{port:0,direct});try{const origin=new URL(ui.url).origin;assert.match(await (await fetch(ui.url)).text(),/directWorkState/);assert.equal((await fetch(origin+'/direct/activity')).status,404);assert.equal((await fetch(ui.url+'/direct/activity',{headers:{Origin:'https://example.org'}})).status,404);let items=await (await fetch(ui.url+'/direct/activity')).json();assert.equal(items[0].status,'pending');direct.claim(j.id);direct.finish(j.id,{status:'completed',results:[{op:'inspect',elements:[{id:1,label:'private fixture label'}]}]});items=await (await fetch(ui.url+'/direct/activity')).json();assert.equal(items[0].status,'completed');assert.equal(items[0].operation,'inspect');assert.equal(items[0].origin,'https://example.org');assert.equal(items[0].result,undefined);assert.equal(items[0].steps,undefined);assert.equal(JSON.stringify(items).includes('private fixture label'),false)}finally{await ui.close()}});
+
+test('Studio pending cancellation is local, capability scoped and cannot cancel a claimed job',async()=>{
+ const {createDirectQueue}=await import('./direct-queue.mjs');let now=1000;
+ const direct=createDirectQueue({clock:()=>now,ttl:1000});
+ const pending=direct.enqueue('https://www.instagram.com'),running=direct.enqueue('https://example.org'),expired=direct.enqueue('https://www.facebook.com');
+ direct.claim(running.id);const ui=await startApprovalUI(createApprovals(),{port:0,direct});
+ try{
+  const origin=new URL(ui.url).origin,route='/direct/cancel-job';
+  const post=id=>({method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({id})});
+  assert.equal((await fetch(origin+route,post(pending.id))).status,404);
+  assert.equal((await fetch(ui.url+route,{...post(pending.id),headers:{Origin:'https://example.org','Content-Type':'application/json'}})).status,403);
+  assert.equal(direct.status(pending.id).status,'pending');
+  assert.equal((await fetch(ui.url+route,post(running.id))).status,409);
+  assert.equal(direct.status(running.id).status,'running');
+  assert.equal((await fetch(ui.url+route,post(pending.id))).status,200);
+  assert.equal(direct.status(pending.id).status,'cancelled');
+  assert.equal((await fetch(ui.url+route,post(pending.id))).status,409);
+  assert.throws(()=>direct.claim(pending.id));
+  now=2000;const items=await (await fetch(ui.url+'/direct/activity')).json();
+  assert.equal(items.find(x=>x.id===expired.id).diagnostic.priorReason,'outside_automatic_scope');
+  assert.equal(items.find(x=>x.id===running.id).diagnostic.reason,'execution_unconfirmed');
+  assert.ok(items.every(x=>!('result' in x)&&!('steps' in x)));
+ }finally{await ui.close()}
+});
