@@ -25,3 +25,5 @@ test('newly observed CDN entries remain disabled until local opt-in and never be
  for(const origin of cdns){assert.equal(approvedAssetOrigins().includes(origin),true);assert.equal(origins.includes(origin),false);assert.throws(()=>readURL(origin+'/app.js'))}
  assert.equal(approvedAssetOrigins().includes('https://other.cloudfront.net'),false);
 });
+
+test('reviewed upload widget assets do not grant navigation or external upload',()=>{const cdn='https://releases.transloadit.com';assert.deepEqual(domainCatalog().find(r=>r.origin===cdn),{origin:cdn,enabled:false,purpose:'static-assets'});assert.equal(approvedAssetOrigins().includes(cdn),false);enableDomains([cdn]);assert.equal(approvedAssetOrigins().includes(cdn),true);assert.equal(origins.includes(cdn),false);assert.throws(()=>readURL(cdn+'/uppy/v5.2.4/uppy.min.css'));assert.equal(requestAllowed(cdn+'/uppy/v5.2.4/uppy.min.css','https://www.awesomefoundation.org','POST'),false);assert.equal(approvedAssetOrigins().includes('https://api2.transloadit.com'),false);});
