@@ -54,6 +54,28 @@ try{
  }
  console.log('OFFLINE APPROVED STATIC DEPENDENCY RENDER IN BOTH MODES OK');
 
+ // Static draft layout must render with approved CSS while JavaScript stays disabled.
+ const visualContext=await browser.newContext({javaScriptEnabled:false,serviceWorkers:'block'});
+ try{
+  const visualPage=await visualContext.newPage();let styled=0,unexpected=0;
+  const site='https://example.org',cdn='https://cdn.example.com';
+  await visualPage.route('**/*',async route=>{
+   const r=route.request();
+   if(r.url()===site+'/visual')return route.fulfill({contentType:'text/html',body:'<link rel="stylesheet" href="https://cdn.example.com/layout.css"><form><input id="project"><button>Send</button></form><script src="https://cdn.example.com/app.js"></script>'});
+   if(allowRenderAsset({raw:r.url(),origin:site,method:r.method(),type:r.resourceType(),approved:[site,cdn],draftMode:true})){
+    styled++;return route.fulfill({contentType:'text/css',body:'form { width: 420px; background-color: rgb(20, 30, 40); }'});
+   }
+   unexpected++;return route.abort();
+  });
+  await visualPage.goto(site+'/visual',{waitUntil:'load'});
+  assert.equal(await visualPage.locator('form').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(20, 30, 40)');
+  assert.equal(await visualPage.locator('form').evaluate(e=>e.getBoundingClientRect().width),420);
+  assert.equal(styled,1);
+  await visualPage.locator('#project').fill('Synthetic draft');
+  assert.equal(await visualPage.locator('#project').inputValue(),'Synthetic draft');
+ }finally{await visualContext.close()}
+ console.log('STATIC DRAFT APPROVED CSS VISUAL PARITY OK');
+
  // Regression for real application pages with large chapter/navigation menus.
  const longMenu=await browser.newPage();
  await longMenu.setContent('<nav>'+Array.from({length:180},(_,i)=>'<a href="/chapter/'+i+'">Chapter '+i+'</a>').join(' ')+'</nav><form><label>Chapter <select required><option>Choose</option></select></label><label>Project <input required></label><button type="submit">Submit application</button><input type="hidden" value="synthetic"></form>');
