@@ -1,3 +1,4 @@
+import {humanVerificationVisible} from './human-verification.mjs';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {observeRender} from './render-readiness.mjs';
@@ -11,5 +12,15 @@ try{
  await page.setContent('<main>{{ position.name }}</main><iframe src="about:blank"></iframe>');
  r=await observeRender(page,200,()=>3,{waitMs:300});
  assert.equal(r.state,'unresolved_template');assert.equal(r.controls,0);assert.equal(r.blocked,3);assert.equal(r.frames,1);assert.equal(requests,0);
+ // Only detect a synthetic visible marker, never inspect or solve a challenge.
+ await page.setContent('<label>Project <input id="project"></label><iframe title="CAPTCHA" hidden src="about:blank"></iframe>');
+ await page.locator('#project').fill('Preserve this draft');
+ assert.equal(await humanVerificationVisible(page),false);
+ await page.locator('iframe').evaluate(e=>e.hidden=false);
+ assert.equal(await humanVerificationVisible(page),true);
+ await page.locator('iframe').evaluate(e=>e.remove());
+ assert.equal(await humanVerificationVisible(page),false);
+ assert.equal(await page.locator('#project').inputValue(),'Preserve this draft');
+ console.log('SYNTHETIC HUMAN VERIFICATION DETECTION AND DRAFT PRESERVATION OK');
  console.log('DELAYED DYNAMIC FORM AND BLOCKED TEMPLATE READINESS OK');
 }finally{await browser.close()}
