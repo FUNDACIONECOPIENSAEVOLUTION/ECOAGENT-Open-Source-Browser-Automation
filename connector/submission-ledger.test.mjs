@@ -18,3 +18,15 @@ test('a new plan cannot repeat a legacy exact persisted reservation',()=>{
  const directory=mkdtempSync(join(tmpdir(),'ecoagent-legacy-ledger-'));
  try{const p={action:'https://example.org/submit',digest:'old-exact',demo:false};createSubmissionLedger({directory}).reserve(p);assert.throws(()=>createSubmissionLedger({directory}).reserve({...p,dedupeDigest:'new-fingerprint'}))}finally{rmSync(directory,{recursive:true,force:true})}
 });
+
+test('payload mismatch does not count as external attempt and safe redirected receipt status persists',()=>{
+ const l=createSubmissionLedger();
+ const a=l.reserve({action:'https://example.org/submit',digest:'one',demo:false});
+ const blocked=l.record(a.id,{attempted:false,httpStatus:null,blockedReason:'submission_payload_mismatch'});
+ assert.equal(blocked.attempted,false);assert.equal(blocked.state,'not_observed');assert.equal(blocked.blockedReason,'submission_payload_mismatch');
+ const b=l.reserve({action:'https://example.org/submit',digest:'two',demo:false});
+ const received=l.record(b.id,{attempted:true,httpStatus:303,responseURL:'https://example.org/thanks',responseStatus:200});
+ assert.equal(received.httpStatus,303);assert.equal(received.responseStatus,200);assert.equal(received.submitted,false);
+ const c=l.reserve({action:'https://example.org/submit',digest:'three',demo:false});
+ assert.equal(l.record(c.id,{attempted:true,httpStatus:303,responseURL:'https://other.example.org/thanks',responseStatus:200}).responseURL,undefined);
+});
