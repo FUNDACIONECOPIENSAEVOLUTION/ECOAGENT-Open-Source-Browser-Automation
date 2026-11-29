@@ -5,7 +5,8 @@ const candidates=Object.freeze(['https://www.awesomefoundation.org','https://the
 const enabled=new Set();
 export let origins=Object.freeze([...baseline]);
 export function domainCatalog(){return candidates.map(origin=>({origin,enabled:enabled.has(origin)}))}
-export function enableDomain(origin){if(!candidates.includes(origin))throw Error('Site not in reviewed catalog');enabled.add(origin);origins=Object.freeze([...baseline,...enabled]);return domainCatalog()}
+export function enableDomains(list){if(!Array.isArray(list)||!list.length||list.length>candidates.length||new Set(list).size!==list.length||list.some(origin=>!candidates.includes(origin)))throw Error('Site not in reviewed catalog');for(const origin of list)enabled.add(origin);origins=Object.freeze([...baseline,...enabled]);return domainCatalog()}
+export function enableDomain(origin){return enableDomains([origin])}
 export function restoreChildDomains(raw){if(!raw)return;const list=JSON.parse(raw);if(!Array.isArray(list)||list.length>candidates.length||list.some(x=>!candidates.includes(x)))throw Error('Invalid child domain list');for(const origin of list)enableDomain(origin)}
 export function readURL(raw){
  const u=new URL(raw);
