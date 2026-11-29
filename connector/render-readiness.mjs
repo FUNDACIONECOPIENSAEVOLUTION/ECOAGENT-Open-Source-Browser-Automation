@@ -1,10 +1,11 @@
 // Report page construction separately from HTTP success. No page data, input values or URLs.
-export function classifyRender({httpStatus,controls=0,template=false,documentReady='loading',blocked=0,frames=0,editableFields=0,fileInputs=0,nativeSubmit=0,unassociatedButtons=0,nonSubmitButtons=0,visibleFrames=0,formGroups=[],formGroupsTruncated=false,hiddenFileInputs=0,stylesheets={declared:0,loaded:0}}){
+export function classifyRender({httpStatus,controls=0,template=false,documentReady='loading',blocked=0,frames=0,editableFields=0,fileInputs=0,nativeSubmit=0,unassociatedButtons=0,nonSubmitButtons=0,visibleFrames=0,formGroups=[],formGroupsTruncated=false,hiddenFileInputs=0,stylesheets={declared:0,loaded:0},blockedStyleRequests=0}){
  const state=httpStatus!==200?'http_unavailable':template?'unresolved_template':controls>0?'controls_visible':blocked>0?'dependencies_blocked':documentReady==='loading'?'loading':'no_visible_controls';
  const interactionStage=httpStatus!==200?'unavailable':template?'template_unresolved':editableFields+fileInputs>0?'fields_detected':unassociatedButtons+nonSubmitButtons>0?'button_only':visibleFrames>0?'frame_only':controls>0?'controls_without_fields':'no_fields';
- return {state,controls,template,documentReady,blocked,frames,formReady:false,interactionStage,editableFields,fileInputs,nativeSubmit,unassociatedButtons,nonSubmitButtons,visibleFrames,formGroups,formGroupsTruncated,hiddenFileInputs,stylesheets};
+ const visualStatus=blockedStyleRequests>0?'stylesheet_requests_blocked':stylesheets.loaded<stylesheets.declared?'stylesheet_objects_missing':'visual_review_required';
+ return {state,controls,template,documentReady,blocked,frames,formReady:false,visualStatus,blockedStyleRequests,interactionStage,editableFields,fileInputs,nativeSubmit,unassociatedButtons,nonSubmitButtons,visibleFrames,formGroups,formGroupsTruncated,hiddenFileInputs,stylesheets};
 }
-export async function observeRender(page,httpStatus,blocked=()=>0,{waitMs=2500,waitForFields=false}={}){
+export async function observeRender(page,httpStatus,blocked=()=>0,{waitMs=2500,waitForFields=false,blockedStyles=()=>0}={}){
  const sample=async()=>page.evaluate(()=>{
   const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&!e.closest('[hidden]')};
   const nodes=Array.from(document.querySelectorAll('input:not([type=hidden]):not([type=password]),textarea,select,button,[role=button]')).filter(visible);
@@ -36,7 +37,7 @@ export async function observeRender(page,httpStatus,blocked=()=>0,{waitMs=2500,w
  const end=Date.now()+Math.max(0,Math.min(waitMs,5000));
  let value=await sample();
  while(httpStatus===200&&(value.template||!value.controls||(waitForFields&&value.editableFields+value.fileInputs===0))&&Date.now()<end){await new Promise(r=>setTimeout(r,Math.min(200,Math.max(0,end-Date.now()))));value=await sample()}
- return classifyRender({httpStatus,...value,blocked:blocked()});
+ return classifyRender({httpStatus,...value,blocked:blocked(),blockedStyleRequests:blockedStyles()});
 }
 
 // Diagnostic failure must not be mistaken for a rendered or validated form.
