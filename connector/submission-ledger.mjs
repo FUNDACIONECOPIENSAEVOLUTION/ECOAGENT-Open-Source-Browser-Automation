@@ -1,6 +1,7 @@
 import {randomUUID,createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync,openSync,closeSync,fsyncSync,existsSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
+import {submissionRedirect} from './submission-permit.mjs';
 export function createSubmissionLedger({limit=100,clock=Date.now,directory=null}={}){
  const records=new Map(),keys=new Set();
  const copy=x=>({...x});
@@ -28,10 +29,11 @@ export function createSubmissionLedger({limit=100,clock=Date.now,directory=null}
   if(!entry.demo)persistReservation(key,entry);
   keys.add(key);recordKeys.set(entry.id,key);records.set(entry.id,entry);return copy(entry);
  },
- record(id,{attempted,httpStatus}){
+ record(id,{attempted,httpStatus,responseURL,responseStatus}){
   const e=records.get(id);if(!e||e.state!=='reserved')throw Error('Invalid submission record');
   e.attempted=!!attempted;e.httpStatus=Number.isInteger(httpStatus)?httpStatus:null;
   e.state=!attempted?'not_observed':e.httpStatus===null?'uncertain':'response_received';
+  if(e.attempted&&Number.isInteger(responseStatus)&&responseStatus>=200&&responseStatus<300&&submissionRedirect(responseURL,e.endpoint,e.httpStatus)===responseURL){e.responseURL=responseURL;e.responseStatus=responseStatus;}
   if(!e.demo)persistResult(recordKeys.get(id),e);
   return copy(e);
  },
