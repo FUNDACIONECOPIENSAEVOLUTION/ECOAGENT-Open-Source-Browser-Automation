@@ -58,7 +58,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(!s.demo){const u=readViewURL(s.page.url());if(u.origin!==s.origin)throw Error('Origin changed');}
   const reason=await manualReason(s);if(reason)return pauseForHuman(s,reason);
   if(!s.humanAuth){s.handoff=false;s.manualReason=null;}await assertSafePage(s);
-  const rendering=(s.dynamicDraft||s.dynamicDemo||s.localView)?await observeRender(s.page,s.status,()=>Object.entries(s.resources.snapshot().counts).filter(([k])=>/^(policy_block|draft_url_block|redirect_block):/.test(k)).reduce((sum,[,n])=>sum+n,0)):null;
+  const rendering=(s.dynamicDraft||s.dynamicDemo||!s.demo&&!s.draftMode||s.localView)?await observeRender(s.page,s.status,()=>Object.entries(s.resources.snapshot().counts).filter(([k])=>/^(policy_block|draft_url_block|redirect_block):/.test(k)).reduce((sum,[,n])=>sum+n,0)):null;
   // A delayed page can reveal authentication fields; re-check before exposing metadata.
   if(rendering){const delayedReason=await manualReason(s);if(delayedReason)return pauseForHuman(s,delayedReason);await assertSafePage(s)}
 
@@ -148,7 +148,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   // Import lazily: health and invalid-input tests work without browser installation.
   const {chromium}=await import('playwright');
   const browser=await launchBrowser(chromium,{headless:!visible,chromiumSandbox:true,timeout:15000,env:Object.fromEntries(Object.entries(process.env).filter(([k])=>!/(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)/i.test(k)))},{fixture:demo});
-  const s={id:randomUUID(),browser,origin:u.origin,localView,demo,draftMode,dynamicDemo:demo&&dynamicDemo,dynamicDraft:!demo&&draftMode&&dynamicDraft,tabs:[],refs:new Map(),active:true,resources:createResourceDiagnostics({dependencyOrigins:!demo&&(localView||draftMode&&dynamicDraft)})};session=s;
+  const s={id:randomUUID(),browser,origin:u.origin,localView,demo,draftMode,dynamicDemo:demo&&dynamicDemo,dynamicDraft:!demo&&draftMode&&dynamicDraft,tabs:[],refs:new Map(),active:true,resources:createResourceDiagnostics({dependencyOrigins:!demo&&(!draftMode||localView||dynamicDraft)})};session=s;
   try{
    const c=await browser.newContext({acceptDownloads:demo,serviceWorkers:'block',javaScriptEnabled:s.dynamicDemo||s.dynamicDraft||(!demo&&!draftMode)});
    await c.route('**/*',async r=>{
