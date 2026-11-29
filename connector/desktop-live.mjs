@@ -1,12 +1,12 @@
 import {humanVerificationVisible} from './human-verification.mjs';
 import {validateFileSelection} from './form-attachment-policy.mjs';
 import {observeRender} from './render-readiness.mjs';
-import {versionedStaticAsset} from './dynamic-asset-policy.mjs';
+import {versionedStaticAsset,approvedStaticDependency} from './dynamic-asset-policy.mjs';
 import {publicFetch,fulfillPublicResponse} from './public-network.mjs';
 import {randomUUID} from 'node:crypto';
 import {classifyReadError} from './navigation-diagnostics.mjs';
 import {launchBrowser} from './browser-engine.mjs';
-import {readURL,requestAllowed,pageOutcome,safeReadRedirect} from './desktop-policy.mjs';
+import {origins,readURL,requestAllowed,pageOutcome,safeReadRedirect} from './desktop-policy.mjs';
 import {createResourceDiagnostics} from './resource-diagnostics.mjs';
 import {canDraft,validateDraft,findRef,StaleReferenceError} from './desktop-live-policy.mjs';
 import {sensitiveField} from '../privacy.mjs';
@@ -172,13 +172,13 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
      try{const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});try{s.postStatus=res.status();if(res.status()>=300&&res.status()<400)return r.fulfill({status:409,contentType:'text/plain',body:'Submission response redirect requires manual review'});return await r.fulfill({response:res})}finally{await res.dispose()}}catch{await r.abort().catch(()=>{});return}
     }
     if(demo){if(r.request().url()===fixtureDownload&&r.request().method()==='GET')return r.fulfill({status:200,headers:{'content-type':'text/plain','content-disposition':'attachment; filename="ecoagent-demo.txt"'},body:sampleDocument});if([fixture,fixtureNext].includes(r.request().url())&&r.request().method()==='GET')return r.fulfill({status:200,contentType:'text/html',body:r.request().url()===fixture?(s.dynamicDemo?dynamicHTML:html):'<html><title>Second page</title><body>Offline navigation successful</body></html>'});return r.abort()}
-    if(!requestAllowed(req.url(),s.origin,req.method())){s.resources.record('policy_block',req.resourceType(),req.url());return r.abort()}
-    if(s.dynamicDraft&&versionedStaticAsset(req.url(),s.origin,req.method(),req.resourceType())){
+    if(s.dynamicDraft&&(versionedStaticAsset(req.url(),s.origin,req.method(),req.resourceType())||approvedStaticDependency(req.url(),s.origin,req.method(),req.resourceType(),origins))){
      try{
       const res=await publicFetch(req.url(),{method:'GET',timeout:15000,maxBytes:8*1024*1024});
       try{if(res.status()>=300&&res.status()<400){s.resources.record('redirect_block',req.resourceType(),req.url());return await r.abort()}return await fulfillPublicResponse(r,res)}finally{await res.dispose()}
      }catch{s.resources.record('upstream_error',req.resourceType(),req.url());return await r.abort().catch(()=>{})}
     }
+    if(!requestAllowed(req.url(),s.origin,req.method())){s.resources.record('policy_block',req.resourceType(),req.url());return r.abort()}
     if(s.draftMode){try{readURL(req.url())}catch{s.resources.record('draft_url_block',req.resourceType(),req.url());return r.abort()}}
     try{const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});try{if(res.status()>=300&&res.status()<400&&res.status()!==304){const next=safeReadRedirect(res.headers().location,req.url(),s.origin,res.status(),req.method());if(!next){s.resources.record('redirect_block',req.resourceType(),req.url());return await r.fulfill({status:403,contentType:'text/plain',body:'Read redirect blocked by origin or URL policy'})}let hops=0;for(let prev=req.redirectedFrom();prev;prev=prev.redirectedFrom())hops++;if(hops>=4)return await r.fulfill({status:508,contentType:'text/plain',body:'Read redirect limit reached'});return await r.fulfill({response:res,headers:{...res.headers(),location:next}})}return await r.fulfill({response:res})}finally{await res.dispose()}}catch(error){s.resources.record('upstream_error',req.resourceType(),req.url());if(req.isNavigationRequest()){const diagnostic=classifyReadError(error);await r.fulfill({status:diagnostic==='upstream_timeout'?504:502,contentType:'text/plain',body:'ECOAGENT read diagnostic: '+diagnostic}).catch(()=>r.abort().catch(()=>{}))}else await r.abort().catch(()=>{})}
    });
