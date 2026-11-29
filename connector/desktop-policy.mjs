@@ -1,7 +1,7 @@
 // Explicit trusted public origins. No arbitrary URLs, credentials or private hosts.
 const baseline=Object.freeze(['https://example.org','https://www.grants.gov','https://www.globalgiving.org','https://www.ungm.org','https://www.minciencias.gov.co','https://minciencias.gov.co','https://www.undp.org']);
 // Only locally enabled, explicitly reviewed public sites; never accept arbitrary hosts.
-const candidates=Object.freeze(['https://www.awesomefoundation.org','https://thepollinationproject.org','https://thepollinationproject.smapply.us','https://nlnet.nl','https://claude.com','https://opportunities.arki1.com','https://docs.google.com','https://drive.google.com','https://forms.gle','https://co.linkedin.com','https://comeet.com','https://www.comeet.com','https://www.comeet.co']);
+const candidates=Object.freeze(['https://www.awesomefoundation.org','https://thepollinationproject.org','https://thepollinationproject.smapply.us','https://nlnet.nl','https://claude.com','https://opportunities.arki1.com','https://docs.google.com','https://drive.google.com','https://forms.gle','https://co.linkedin.com','https://comeet.com','https://www.comeet.com','https://www.comeet.co','https://fundacionecopiensaevolution.github.io']);
 // Libraries observed in the real recruitment page; static resources only.
 const assetCandidates=Object.freeze(['https://code.jquery.com','https://maxcdn.bootstrapcdn.com','https://cdn.jsdelivr.net','https://cdnjs.cloudflare.com']);
 const reviewed=Object.freeze([...candidates,...assetCandidates]);
