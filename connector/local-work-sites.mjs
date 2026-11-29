@@ -1,3 +1,4 @@
+import {versionedStaticAsset} from './dynamic-asset-policy.mjs';
 import {randomUUID} from 'node:crypto';
 import {isIP} from 'node:net';
 import {publicURL,resolvePublic} from './public-network.mjs';
@@ -33,4 +34,9 @@ export function createViewRequests({registry,clock=Date.now,ttl=900000}){
   try{if(allow){await registry.add(r.origin);registry.enable(r.origin)}r.state=allow?'approved':'denied';return status()}
   catch(e){r.state='failed';throw e}
  }};
+}
+
+export function localWorkRequestAllowed({raw,origin,method,type,body=null,enabled,stagedOffline=false,localInteraction=false}){
+ if(!enabled||stagedOffline||localInteraction||body!==null||!['GET','HEAD'].includes(method))return false;
+ try{const u=publicURL(raw);return u.origin===origin&&!u.hash&&(!u.search||versionedStaticAsset(raw,origin,method,type))}catch{return false}
 }
