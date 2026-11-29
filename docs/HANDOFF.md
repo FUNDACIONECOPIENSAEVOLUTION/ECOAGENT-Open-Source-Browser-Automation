@@ -31,3 +31,6 @@ EA-TRIPLETEN-001: el propietario confirmó con capturas que el formulario aparec
 
 ## Límites de esta sesión
 No se modificó el motor, no se creó un nuevo túnel, no se habilitaron destinos ni perfiles, no se instaló software en Windows. La versión instalada sigue informando 0.67.0. El SHA instalado no se verificó nuevamente.
+
+## Aceptación documental posterior — 28 nov 2026 Colombia
+Se transfirió un PDF real de candidatura generado en ChatGPT (75.339 bytes), mediante el protocolo file_transfer existente: begin, append en dos bloques de 49.152 y 26.187 bytes, finish, verificación SHA-256 y consulta independiente del inventario. El receptor confirmó received=true, submitted=false y coincidencia exacta del tamaño y hash. No se publicó el PDF ni su contenido, identificadores de transferencia o datos personales en GitHub. El archivo se mantiene temporalmente en el vault (TTL 15 minutos), no es un adjunto externo ni una candidatura enviada. No fue necesario modificar el motor: la preparación de bytes se realizó en la conversación. La automatización general de referencias de archivos todavía no constituye una API nativa integrada en el conector. EA-TRIPLETEN-001 sigue bloqueada en el acceso al destino anteriormente rechazado; no se reintentó ni se envió el formulario. El historial de envíos no se considera prueba de éxito hasta tener comprobante real.
