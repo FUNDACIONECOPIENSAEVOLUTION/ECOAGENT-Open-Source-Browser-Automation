@@ -1,5 +1,5 @@
 import {randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
-import {readURL} from './desktop-policy.mjs';
+import {readDirectURL as readURL} from './desktop-policy.mjs';
 import {validateJob} from '../bridge-protocol.mjs';
 import {allowedOrigins} from '../extension/background-policy.mjs';
 function externalOrigin(e){try{if(e.tag!=='a'||typeof e.externalOrigin!=='string')return {};const u=new URL(e.externalOrigin);if(u.origin!==e.externalOrigin||u.protocol!=='https:'||u.port||!['drive.google.com','docs.google.com','forms.gle'].includes(u.hostname))return {};return {externalOrigin:u.origin}}catch{return {}}}

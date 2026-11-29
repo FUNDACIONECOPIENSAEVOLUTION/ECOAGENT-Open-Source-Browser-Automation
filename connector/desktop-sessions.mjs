@@ -7,7 +7,6 @@ export function createSessions(read,{now=Date.now,ttl=600000,max=4}={}){
  function lookup(id){prune();const s=sessions.get(id);if(!s)throw Error('Session expired or unknown');return s}
  async function snapshot(url){
   const u=readURL(url),p=await read(u.href),final=readURL(p.url);
-  if(final.origin!==u.origin)throw Error('Origin changed');
   const links=p.status===200?cleanLinks(p.links??[],final.origin):[];
   return {snapshot:randomUUID(),url:final.href,status:p.status??null,outcome:p.outcome??'unknown',title:String(p.title??'').slice(0,500),text:String(p.text??'').slice(0,10000),links:links.map((x,i)=>({id:i+1,...x})),fields:p.status===200?cleanFields(p.fields??[]):[],truncated:!!p.truncated};
  }

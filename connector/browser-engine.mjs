@@ -6,3 +6,9 @@ export async function launchBrowser(chromium,options,{fixture=false,engine}={}){
  const selected=fixture?'chromium':browserEngineName(engine);
  return chromium.launch({...options,...browserEngine(selected)});
 }
+
+// A dedicated profile belongs to ECOAGENT, never to the user's default browser.
+// Native browser storage stays on disk; no cookie/password export API is used.
+export async function launchProfile(chromium,directory,{engine='chromium',...options}={}){
+ return chromium.launchPersistentContext(directory,{...options,...browserEngine(engine),headless:false,chromiumSandbox:true,acceptDownloads:false,serviceWorkers:'block',ignoreDefaultArgs:['--password-store=basic','--use-mock-keychain']});
+}
