@@ -1,3 +1,4 @@
+import {observeRender} from './render-readiness.mjs';
 import {versionedStaticAsset} from './dynamic-asset-policy.mjs';
 import {publicFetch,fulfillPublicResponse} from './public-network.mjs';
 import {randomUUID} from 'node:crypto';
@@ -45,6 +46,10 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
    return {session:s.id,snapshot:s.snapshot,blocked:true,reason:'authentication_required',manualRequired:true,submitted:false,elements:[]};
   }
   if(!s.humanAuth)s.handoff=false;await assertSafePage(s);
+  const rendering=(s.dynamicDraft||s.dynamicDemo)?await observeRender(s.page,s.status,()=>Object.entries(s.resources.snapshot().counts).filter(([k])=>/^(policy_block|draft_url_block|redirect_block):/.test(k)).reduce((sum,[,n])=>sum+n,0)):null;
+  // A delayed page can reveal authentication fields; re-check before exposing metadata.
+  if(rendering)await assertSafePage(s);
+
   for(const r of s.refs.values())await r.handle.dispose().catch(()=>{});s.refs.clear();s.snapshot=randomUUID();
   const fields=[];const nodes=await s.page.locator('input,textarea,select,button,a[href],img[alt],[role=button],[role=menuitem]').elementHandles();
   try{
@@ -65,7 +70,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     s.refs.set(id,{handle,info,href,external});fields.push({id,visualIndex:fields.length+1,viewportBounds:visual,tag:info.tag,type:info.type,label:String(info.label).replace(/\s+/g,' ').trim().slice(0,160),required:info.required,draft,toggle,attachment,follow:!!href||!!external,...(external?{externalOrigin:new URL(external).origin}:{}),inViewport:visual!==null,click:!!(s.dynamicDemo&&s.page.url()===fixture&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>['expand','nextStage','previousStage'].includes(e.id)))});
    }
   }finally{for(const h of nodes)if(![...s.refs.values()].some(r=>r.handle===h))await h.dispose().catch(()=>{})}
-  return {session:s.id,snapshot:s.snapshot,demo:s.demo,draftMode:s.draftMode,dynamicDraft:!!s.dynamicDraft,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),title:await s.page.title(),status:s.status,outcome:pageOutcome(s.status),resourceDiagnostics:s.resources.snapshot(),text:(await s.page.locator('body').innerText({timeout:5000})).slice(0,5000),elements:fields};
+  return {session:s.id,snapshot:s.snapshot,demo:s.demo,draftMode:s.draftMode,dynamicDraft:!!s.dynamicDraft,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),title:await s.page.title(),status:s.status,outcome:pageOutcome(s.status),resourceDiagnostics:s.resources.snapshot(),...(rendering?{rendering}:{}),text:(await s.page.locator('body').innerText({timeout:5000})).slice(0,5000),elements:fields};
  }
  async function recordNavigation(s,r){s.status=r?.status()??null;s.statuses ||= new Map();s.statuses.set(s.page,s.status);return inspect(s)}
  async function navigate(s,url){const r=await s.page.goto(url,{waitUntil:'domcontentloaded',timeout:30000});return recordNavigation(s,r)}
@@ -111,7 +116,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   // Import lazily: health and invalid-input tests work without browser installation.
   const {chromium}=await import('playwright');
   const browser=await launchBrowser(chromium,{headless:!visible,chromiumSandbox:true,timeout:15000,env:Object.fromEntries(Object.entries(process.env).filter(([k])=>!/(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)/i.test(k)))},{fixture:demo});
-  const s={id:randomUUID(),browser,origin:u.origin,demo,draftMode,dynamicDemo:demo&&dynamicDemo,dynamicDraft:!demo&&draftMode&&dynamicDraft,tabs:[],refs:new Map(),active:true,resources:createResourceDiagnostics()};session=s;
+  const s={id:randomUUID(),browser,origin:u.origin,demo,draftMode,dynamicDemo:demo&&dynamicDemo,dynamicDraft:!demo&&draftMode&&dynamicDraft,tabs:[],refs:new Map(),active:true,resources:createResourceDiagnostics({dependencyOrigins:!demo&&draftMode&&dynamicDraft})};session=s;
   try{
    const c=await browser.newContext({acceptDownloads:demo,serviceWorkers:'block',javaScriptEnabled:s.dynamicDemo||s.dynamicDraft||(!demo&&!draftMode)});
    await c.route('**/*',async r=>{
@@ -136,15 +141,15 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
      try{const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});try{s.postStatus=res.status();if(res.status()>=300&&res.status()<400)return r.fulfill({status:409,contentType:'text/plain',body:'Submission response redirect requires manual review'});return await r.fulfill({response:res})}finally{await res.dispose()}}catch{await r.abort().catch(()=>{});return}
     }
     if(demo){if(r.request().url()===fixtureDownload&&r.request().method()==='GET')return r.fulfill({status:200,headers:{'content-type':'text/plain','content-disposition':'attachment; filename="ecoagent-demo.txt"'},body:sampleDocument});if([fixture,fixtureNext].includes(r.request().url())&&r.request().method()==='GET')return r.fulfill({status:200,contentType:'text/html',body:r.request().url()===fixture?(s.dynamicDemo?dynamicHTML:html):'<html><title>Second page</title><body>Offline navigation successful</body></html>'});return r.abort()}
-    if(!requestAllowed(req.url(),s.origin,req.method())){s.resources.record('policy_block',req.resourceType());return r.abort()}
+    if(!requestAllowed(req.url(),s.origin,req.method())){s.resources.record('policy_block',req.resourceType(),req.url());return r.abort()}
     if(s.dynamicDraft&&versionedStaticAsset(req.url(),s.origin,req.method(),req.resourceType())){
      try{
       const res=await publicFetch(req.url(),{method:'GET',timeout:15000,maxBytes:8*1024*1024});
-      try{if(res.status()>=300&&res.status()<400){s.resources.record('redirect_block',req.resourceType());return await r.abort()}return await fulfillPublicResponse(r,res)}finally{await res.dispose()}
-     }catch{s.resources.record('upstream_error',req.resourceType());return await r.abort().catch(()=>{})}
+      try{if(res.status()>=300&&res.status()<400){s.resources.record('redirect_block',req.resourceType(),req.url());return await r.abort()}return await fulfillPublicResponse(r,res)}finally{await res.dispose()}
+     }catch{s.resources.record('upstream_error',req.resourceType(),req.url());return await r.abort().catch(()=>{})}
     }
-    if(s.draftMode){try{readURL(req.url())}catch{s.resources.record('draft_url_block',req.resourceType());return r.abort()}}
-    try{const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});try{if(res.status()>=300&&res.status()<400&&res.status()!==304){const next=safeReadRedirect(res.headers().location,req.url(),s.origin,res.status(),req.method());if(!next){s.resources.record('redirect_block',req.resourceType());return await r.fulfill({status:403,contentType:'text/plain',body:'Read redirect blocked by origin or URL policy'})}let hops=0;for(let prev=req.redirectedFrom();prev;prev=prev.redirectedFrom())hops++;if(hops>=4)return await r.fulfill({status:508,contentType:'text/plain',body:'Read redirect limit reached'});return await r.fulfill({response:res,headers:{...res.headers(),location:next}})}return await r.fulfill({response:res})}finally{await res.dispose()}}catch(error){s.resources.record('upstream_error',req.resourceType());if(req.isNavigationRequest()){const diagnostic=classifyReadError(error);await r.fulfill({status:diagnostic==='upstream_timeout'?504:502,contentType:'text/plain',body:'ECOAGENT read diagnostic: '+diagnostic}).catch(()=>r.abort().catch(()=>{}))}else await r.abort().catch(()=>{})}
+    if(s.draftMode){try{readURL(req.url())}catch{s.resources.record('draft_url_block',req.resourceType(),req.url());return r.abort()}}
+    try{const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});try{if(res.status()>=300&&res.status()<400&&res.status()!==304){const next=safeReadRedirect(res.headers().location,req.url(),s.origin,res.status(),req.method());if(!next){s.resources.record('redirect_block',req.resourceType(),req.url());return await r.fulfill({status:403,contentType:'text/plain',body:'Read redirect blocked by origin or URL policy'})}let hops=0;for(let prev=req.redirectedFrom();prev;prev=prev.redirectedFrom())hops++;if(hops>=4)return await r.fulfill({status:508,contentType:'text/plain',body:'Read redirect limit reached'});return await r.fulfill({response:res,headers:{...res.headers(),location:next}})}return await r.fulfill({response:res})}finally{await res.dispose()}}catch(error){s.resources.record('upstream_error',req.resourceType(),req.url());if(req.isNavigationRequest()){const diagnostic=classifyReadError(error);await r.fulfill({status:diagnostic==='upstream_timeout'?504:502,contentType:'text/plain',body:'ECOAGENT read diagnostic: '+diagnostic}).catch(()=>r.abort().catch(()=>{}))}else await r.abort().catch(()=>{})}
    });
    await c.routeWebSocket('**/*',ws=>ws.close());
    s.context=c;s.page=await c.newPage();s.tabs.push(s.page);c.on('page',p=>{if(!s.creating&&!s.tabs.includes(p))void p.close().catch(()=>{})});return await navigate(s,u.href);
