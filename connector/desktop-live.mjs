@@ -1,4 +1,4 @@
-import {localWorkSites} from './local-work-sites.mjs';
+import {localWorkSites,localWorkRequestAllowed} from './local-work-sites.mjs';
 import {humanVerificationVisible} from './human-verification.mjs';
 import {validateFileSelection} from './form-attachment-policy.mjs';
 import {observeRender} from './render-readiness.mjs';
@@ -58,7 +58,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(!s.demo){const u=readViewURL(s.page.url());if(u.origin!==s.origin)throw Error('Origin changed');}
   const reason=await manualReason(s);if(reason)return pauseForHuman(s,reason);
   if(!s.humanAuth){s.handoff=false;s.manualReason=null;}await assertSafePage(s);
-  const rendering=(s.dynamicDraft||s.dynamicDemo)?await observeRender(s.page,s.status,()=>Object.entries(s.resources.snapshot().counts).filter(([k])=>/^(policy_block|draft_url_block|redirect_block):/.test(k)).reduce((sum,[,n])=>sum+n,0)):null;
+  const rendering=(s.dynamicDraft||s.dynamicDemo||s.localView)?await observeRender(s.page,s.status,()=>Object.entries(s.resources.snapshot().counts).filter(([k])=>/^(policy_block|draft_url_block|redirect_block):/.test(k)).reduce((sum,[,n])=>sum+n,0)):null;
   // A delayed page can reveal authentication fields; re-check before exposing metadata.
   if(rendering){const delayedReason=await manualReason(s);if(delayedReason)return pauseForHuman(s,delayedReason);await assertSafePage(s)}
 
@@ -100,7 +100,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
  }
  async function submissionPlan(s,ref,element){
   await assertSafePage(s);
-  if(!s.draftMode&&!s.demo||s.dynamicDraft||s.dynamicDemo||s.status!==200)throw new StaleReferenceError('Static draft required');
+  if(s.localView||!s.draftMode&&!s.demo||s.dynamicDraft||s.dynamicDemo||s.status!==200)throw new StaleReferenceError('Static draft required');
   const r=findRef(ref,s.snapshot,s.refs,element);
   const f=await r.handle.evaluate(async e=>{
    const form=e.form;if(!e.isConnected||e.disabled||e.type!=='submit'||!form||!form.checkValidity()||e.hasAttribute('formaction')||e.hasAttribute('formmethod')||e.hasAttribute('formenctype')||e.hasAttribute('formtarget')||form.noValidate||e.formNoValidate)return null;
@@ -123,7 +123,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   try{validateFileSelection(state,documents)}catch(e){throw new StaleReferenceError(e.message)}
   // In a dynamic draft, file selection may trigger asynchronous upload handlers.
   // Retain the existing non-submission boundary for the entire staged session.
-  if(s.dynamicDraft)s.stagedOffline=true;
+  if(s.dynamicDraft||s.localView)s.stagedOffline=true;
   try{await r.handle.setInputFiles(documents.map(d=>({name:d.name,mimeType:d.mimeType,buffer:d.buffer})),{timeout:10000})}catch{throw new StaleReferenceError('Attachment selection failed')}
   let files;try{files=await r.handle.evaluate(async e=>Promise.all(Array.from(e.files,async f=>{
    const digest=await crypto.subtle.digest('SHA-256',await f.arrayBuffer());
@@ -144,17 +144,18 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   return u.href;
  }),
  async open(url,demo=false,draftMode=false,dynamicDemo=false,dynamicDraft=false){
-  if(session)throw Error('Close current live session first');const u=demo||draftMode?readURL(demo?fixture:url):readViewURL(url);const localView=!demo&&!draftMode&&localWorkSites.enabled(u.origin);
+  if(session)throw Error('Close current live session first');const u=demo?readURL(fixture):readViewURL(url);const localView=!demo&&localWorkSites.enabled(u.origin);
   // Import lazily: health and invalid-input tests work without browser installation.
   const {chromium}=await import('playwright');
   const browser=await launchBrowser(chromium,{headless:!visible,chromiumSandbox:true,timeout:15000,env:Object.fromEntries(Object.entries(process.env).filter(([k])=>!/(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)/i.test(k)))},{fixture:demo});
-  const s={id:randomUUID(),browser,origin:u.origin,localView,demo,draftMode,dynamicDemo:demo&&dynamicDemo,dynamicDraft:!demo&&draftMode&&dynamicDraft,tabs:[],refs:new Map(),active:true,resources:createResourceDiagnostics({dependencyOrigins:!demo&&draftMode&&dynamicDraft})};session=s;
+  const s={id:randomUUID(),browser,origin:u.origin,localView,demo,draftMode,dynamicDemo:demo&&dynamicDemo,dynamicDraft:!demo&&draftMode&&dynamicDraft,tabs:[],refs:new Map(),active:true,resources:createResourceDiagnostics({dependencyOrigins:!demo&&(localView||draftMode&&dynamicDraft)})};session=s;
   try{
-   const c=await browser.newContext({acceptDownloads:demo,serviceWorkers:'block',javaScriptEnabled:!s.localView&&(s.dynamicDemo||s.dynamicDraft||(!demo&&!draftMode))});
+   const c=await browser.newContext({acceptDownloads:demo,serviceWorkers:'block',javaScriptEnabled:s.dynamicDemo||s.dynamicDraft||(!demo&&!draftMode)});
    await c.route('**/*',async r=>{
     const req=r.request();
     if(s.localView){
-     if(!localWorkSites.enabled(s.origin)||!requestAllowed(req.url(),s.origin,req.method())||req.postDataBuffer()!==null)return r.abort();
+     if(s.localInteraction)s.localInteraction.blocked++;
+     if(!localWorkRequestAllowed({raw:req.url(),origin:s.origin,method:req.method(),type:req.resourceType(),body:req.postDataBuffer(),enabled:localWorkSites.enabled(s.origin),stagedOffline:s.stagedOffline,localInteraction:!!s.localInteraction})){s.resources.record('policy_block',req.resourceType(),req.url());return r.abort()}
      try{const res=await publicFetch(req.url(),{method:req.method(),timeout:15000,maxBytes:8*1024*1024});try{if(res.status()>=300&&res.status()<400)return await r.abort();return await fulfillPublicResponse(r,res)}finally{await res.dispose()}}catch{return r.abort().catch(()=>{})}
     }
     if(s.stagedOffline&&!demo){s.resources.record('policy_block',req.resourceType());return r.abort()}
@@ -294,7 +295,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(blocked)return blocked;
   return navigate(s,r.href);
  }),
- fill:(id,ref,element,value)=>run(id,async s=>{if(!(s.demo||s.draftMode)||s.status!==200)throw new StaleReferenceError('Draft mode required');await assertSafePage(s);const r=findRef(ref,s.snapshot,s.refs,element);validateDraft(r.info,value);if(!await r.handle.evaluate(e=>e.isConnected&&!e.disabled&&!e.readOnly))throw Error('Field changed');if(r.info.tag==='select')await r.handle.selectOption({label:value},{timeout:5000});else await r.handle.fill(value,{timeout:5000});return inspect(s)}),
+ fill:(id,ref,element,value)=>run(id,async s=>{if(!(s.demo||s.draftMode)||s.status!==200)throw new StaleReferenceError('Draft mode required');await assertSafePage(s);const r=findRef(ref,s.snapshot,s.refs,element);validateDraft(r.info,value);if(!await r.handle.evaluate(e=>e.isConnected&&!e.disabled&&!e.readOnly))throw Error('Field changed');if(s.localView)s.stagedOffline=true;if(r.info.tag==='select')await r.handle.selectOption({label:value},{timeout:5000});else await r.handle.fill(value,{timeout:5000});return inspect(s)}),
  tabs:(id)=>run(id,async s=>({session:s.id,tabs:await Promise.all(s.tabs.map(async(p,i)=>({tab:i+1,active:p===s.page,url:p.url(),title:await p.title()})))})),
  newTab:(id,ref,element)=>run(id,async s=>{
   const r=findRef(ref,s.snapshot,s.refs,element);if(!r.href||s.status!==200)throw new StaleReferenceError('Invalid link');
@@ -339,7 +340,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   const r=findRef(ref,s.snapshot,s.refs,element);
   const valid=await r.handle.evaluate((e,label)=>e.isConnected&&!e.disabled&&e.tagName==='BUTTON'&&e.type==='button'&&!e.hasAttribute('formaction')&&!e.hasAttribute('formmethod')&&!e.hasAttribute('formtarget')&&(e.getAttribute('aria-label')||e.innerText||'').trim().slice(0,160)===label,expected.label);
   if(!valid||expected.session!==s.id||expected.snapshot!==s.snapshot||expected.element!==element||expected.url!==s.page.url()||expected.tab!==s.tabs.indexOf(s.page)+1)throw new StaleReferenceError('Control changed');
-  const before=s.page.url();s.localInteraction={blocked:0};
+  const before=s.page.url();if(s.localView)s.stagedOffline=true;s.localInteraction={blocked:0};
   let blocked=0;
   try{await r.handle.click({timeout:5000});await s.page.waitForTimeout(300);if(s.page.url()!==before)throw new StaleReferenceError('Unexpected navigation');blocked=s.localInteraction.blocked}
   finally{s.localInteraction=null}
@@ -352,7 +353,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(sensitiveField(r.info)||r.info.tag!=='input'||!['checkbox','radio'].includes(r.info.type)||(!checked&&r.info.type==='radio'))throw Error('Not an eligible toggle');
   const current=await r.handle.evaluate(e=>({connected:e.isConnected,type:e.type,disabled:e.disabled,readOnly:e.readOnly,checked:e.checked}));
   if(!current.connected||current.disabled||current.readOnly||current.type!==r.info.type)throw Error('Control changed');
-  if(current.checked!==checked)await r.handle.click({timeout:5000});
+  if(current.checked!==checked){if(s.localView)s.stagedOffline=true;await r.handle.click({timeout:5000})}
   if(await r.handle.evaluate(e=>e.checked)!==checked)throw Error('Click did not set requested state');
   return {...await inspect(s),checked};
  }),
