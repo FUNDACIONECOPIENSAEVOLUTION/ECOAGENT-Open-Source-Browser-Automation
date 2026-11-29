@@ -17,6 +17,7 @@ import {canDraft,validateDraft,findRef,StaleReferenceError} from './desktop-live
 import {sensitiveField} from '../privacy.mjs';
 import {createHash} from 'node:crypto';
 import {createPostPermit,submissionRedirect,createReceiptReadPermit} from './submission-permit.mjs';
+import {nativePostMatches} from './native-post.mjs';
 import {authEndpoint,safeAuthRedirect,canRenewAuthPermit} from './human-auth-policy.mjs';
 import {createSubmissionLedger} from './submission-ledger.mjs';
 import {storeReceipt,storeResponseEvidence} from './receipt-store.mjs';
@@ -108,7 +109,8 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
  }
  async function submissionPlan(s,ref,element){
   await assertSafePage(s);
-  if(s.localView||!s.draftMode&&!s.demo||s.dynamicDraft||s.dynamicDemo||s.status!==200)throw new StaleReferenceError('Static draft required');
+  if(s.localView||!s.draftMode&&!s.demo||s.dynamicDemo||s.handoff||s.humanAuth||s.status!==200)throw new StaleReferenceError('Draft required');
+  if(s.dynamicDraft){s.stagedOffline=true;s.visualAssetsFrozen=true;}
   const r=findRef(ref,s.snapshot,s.refs,element);
   let f;
   try{f=await r.handle.evaluate(async e=>{
@@ -123,7 +125,8 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     const hinted=field.getAttribute('aria-required')==='true'||/^\s*\*/.test(field.getAttribute('aria-label')||label);
     if(hinted&&!field.required&&(field.type==='file'?!field.files.length:field.type==='checkbox'||field.type==='radio'?!field.checked:!field.value.trim()))return {blocked:'Submission required fields incomplete'};
    }
-   const entries=[];for(const [key,value] of new FormData(form,e)){if(typeof value==='string')entries.push([key,value]);else{const hash=await crypto.subtle.digest('SHA-256',await value.arrayBuffer());entries.push([key,value.name,value.size,Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')]);}}
+   const normalize=x=>String(x).replace(/\r\n|\r|\n/g,'\r\n');
+   const entries=[];for(const [key,value] of new FormData(form,e)){if(typeof value==='string')entries.push([normalize(key),normalize(value)]);else{const hash=await crypto.subtle.digest('SHA-256',await value.arrayBuffer());entries.push([normalize(key),value.name,value.size,Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')]);}}
    const hashEntries=async items=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(items)))),b=>b.toString(16).padStart(2,'0')).join('');
    // Approval remains bound to all successful controls and file bytes. Only the
    // duplicate fingerprint ignores known framework CSRF values in hidden inputs.
@@ -137,7 +140,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(!f||f.method!=='post'||!['multipart/form-data','application/x-www-form-urlencoded'].includes(f.enctype)||(s.demo&&f.action!==fixtureSubmit))throw new StaleReferenceError('Unsupported submission target');
   let destination;try{destination=readURL(f.action)}catch{throw new StaleReferenceError('Unsupported submission target')}
   if(destination.origin!==s.origin)throw new StaleReferenceError('Unsupported submission target');
-  return {session:s.id,snapshot:s.snapshot,element,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),...f,demo:s.demo};
+  return {session:s.id,snapshot:s.snapshot,element,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),...f,demo:s.demo,dynamicDraft:!!s.dynamicDraft};
  }
  async function run(id,fn){const s=lookup(id);s.active=true;try{return await fn(s)}catch(e){if(!(e instanceof StaleReferenceError))await close();throw e}finally{s.active=false;if(session===s)arm(s)}}
  async function attachFiles(s,ref,element,documents){
@@ -194,8 +197,8 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
       await r.fulfill({response:res});s.responseURL=req.url();s.responseStatus=res.status();return;
      }finally{await res.dispose()}}catch{await r.abort().catch(()=>{});return}
     }
-    if(s.stagedOffline&&!demo){s.resources.record('policy_block',req.resourceType());return r.abort()}
-    if(s.humanAuth&&Date.now()<s.humanAuth.expires&&s.humanAuth.permit.consume({url:req.url(),method:req.method(),main:req.isNavigationRequest()&&req.frame()===s.page.mainFrame()})){
+    if(s.stagedOffline&&!demo&&!s.postPermit){s.resources.record('policy_block',req.resourceType());return r.abort()}
+    if(!s.stagedOffline&&s.humanAuth&&Date.now()<s.humanAuth.expires&&s.humanAuth.permit.consume({url:req.url(),method:req.method(),main:req.isNavigationRequest()&&req.frame()===s.page.mainFrame()})){
      try{
       const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});
       try{
@@ -210,7 +213,12 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
      }catch{await r.abort().catch(()=>{});return}
     }
     if(s.localInteraction&&!demo){s.localInteraction.blocked++;return r.abort()}
-    if(s.postPermit?.consume({url:req.url(),method:req.method(),main:req.isNavigationRequest()&&req.frame()===s.page.mainFrame()})){
+    if(!s.handoff&&!s.humanAuth&&s.postPermit?.consume({url:req.url(),method:req.method(),main:req.isNavigationRequest()&&req.frame()===s.page.mainFrame()})){
+     const plan=s.postPlan,permit=s.postPermit;
+     if(s.dynamicDraft&&(!plan||!await nativePostMatches({body:req.postDataBuffer(),contentType:req.headers()['content-type'],enctype:plan.enctype,digest:plan.digest})||s.postPlan!==plan||s.postPermit!==permit)){
+      s.postBlocked='submission_payload_mismatch';return await r.fulfill({status:409,contentType:'text/plain',body:'Native form body differs from the approved draft'});
+     }
+     s.postSent=true;
      if(demo){s.postStatus=200;return r.fulfill({status:200,contentType:'text/html',body:'<html><title>Synthetic receipt</title><body>OFFLINE TEST ONLY <a href="'+fixtureDownload+'">Download synthetic receipt</a></body></html>'})}
      try{const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});try{s.postStatus=res.status();if(res.status()>=300&&res.status()<400){
       const next=submissionRedirect(res.headers().location,req.url(),res.status());
@@ -219,6 +227,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
       return await r.fulfill({response:res,headers:{...res.headers(),location:next}});
      }return await r.fulfill({response:res})}finally{await res.dispose()}}catch{await r.abort().catch(()=>{});return}
     }
+    if(s.stagedOffline&&!demo){s.resources.record('policy_block',req.resourceType());return r.abort()}
     if(demo){if(r.request().url()===fixtureDownload&&r.request().method()==='GET')return r.fulfill({status:200,headers:{'content-type':'text/plain','content-disposition':'attachment; filename="ecoagent-demo.txt"'},body:sampleDocument});if([fixture,fixtureNext].includes(r.request().url())&&r.request().method()==='GET')return r.fulfill({status:200,contentType:'text/html',body:r.request().url()===fixture?(s.dynamicDemo?dynamicHTML:html):'<html><title>Second page</title><body>Offline navigation successful</body></html>'});return r.abort()}
     if(allowRenderAsset({raw:req.url(),origin:s.origin,method:req.method(),type:req.resourceType(),approved:approvedAssetOrigins(),demo:s.demo,draftMode:s.draftMode,dynamicDraft:s.dynamicDraft,localView:s.localView,stagedOffline:s.stagedOffline,localInteraction:!!s.localInteraction,handoff:s.handoff,humanAuth:!!s.humanAuth,authenticatedPreviewBlocked:s.authenticatedPreviewBlocked,visualAssetsFrozen:!!s.visualAssetsFrozen,pageURL:s.page?.url()||''})){
      try{
@@ -416,10 +425,10 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   const plan=await submissionPlan(s,ref,element);if(JSON.stringify(plan)!==JSON.stringify(expected))throw new StaleReferenceError('Form changed');
   const r=findRef(ref,s.snapshot,s.refs,element);
   const entry=ledger.reserve(plan);
-  s.postPermit=createPostPermit(plan.action);s.postStatus=null;s.receiptPermit=null;s.responseURL=null;s.responseStatus=null;
+  s.postPlan=plan;s.postPermit=createPostPermit(plan.action);s.postStatus=null;s.receiptPermit=null;s.responseURL=null;s.responseStatus=null;s.postSent=false;s.postBlocked=null;
   try{await r.handle.click({timeout:15000});await s.page.waitForLoadState('domcontentloaded',{timeout:15000})}catch{}finally{
-   const attempted=s.postPermit.used();s.postPermit=null;s.receiptPermit=null;
-   s.lastSubmission=ledger.record(entry.id,{attempted,httpStatus:s.postStatus,responseURL:s.responseURL,responseStatus:s.responseStatus});
+   const attempted=s.postSent;s.postPermit=null;s.receiptPermit=null;s.postPlan=null;
+   s.lastSubmission=ledger.record(entry.id,{attempted,httpStatus:s.postStatus,responseURL:s.responseURL,responseStatus:s.responseStatus,blockedReason:s.postBlocked});
    s.status=s.lastSubmission.responseStatus??s.postStatus;s.statuses?.set(s.page,s.status);
   }
   return s.lastSubmission;
