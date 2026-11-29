@@ -12,6 +12,23 @@ export function versionedStaticAsset(raw,origin,method,type){
  }catch{return false}
 }
 
+// Restricted anonymous pre-edit bootstrap for the exact observed public job route.
+const reviewedBootstrapPages=new Set([
+ 'https://www.comeet.com/jobs/tripleten/98.008/ai-automation-teaching-experts/5E.A6A',
+ 'https://www.comeet.com/jobs/tripleten/98.008/ai-automation-teaching-experts/5E.A6A-69.40C'
+]);
+export function reviewedDraftBootstrapAsset({raw,origin,method,type,pageURL,visualAssetsFrozen=false}){
+ try{
+  if(visualAssetsFrozen||!reviewedBootstrapPages.has(pageURL)||new URL(pageURL).origin!==origin||method!=='GET')return false;
+  const u=publicURL(raw);
+  if(u.origin!==origin||u.port||u.hash||u.search.length>512||!['script','stylesheet'].includes(type))return false;
+  if(!(type==='script'?/\.(js|mjs)$/i:/\.css$/i).test(u.pathname))return false;
+  if(/(?:^|\/)(?:auth|login|logout|account|submit|upload|private)(?:\/|$)/i.test(u.pathname))return false;
+  const entries=[...u.searchParams];
+  return entries.length<=6&&entries.every(([k,v])=>/^[a-zA-Z0-9_.-]{1,40}$/.test(k)&&!/(token|secret|auth|pass|session|cookie|email|credential|key|signature|user)/i.test(k)&&/^[a-zA-Z0-9_.-]{1,100}$/.test(v));
+ }catch{return false}
+}
+
 // A dependency is not a navigation grant. Cross-origin assets require the exact
 // already reviewed and locally enabled origin; no iframe, API, login or upload.
 export function approvedStaticDependency(raw,origin,method,type,approved){
@@ -45,12 +62,13 @@ export function staticQueryShape(raw,type){
 }
 
  // Anonymous public rendering and dynamic drafts share the same reviewed asset permissions.
-export function allowRenderAsset({raw,origin,method,type,approved,demo=false,draftMode=false,dynamicDraft=false,localView=false,stagedOffline=false,localInteraction=false,handoff=false,humanAuth=false,authenticatedPreviewBlocked=false,visualAssetsFrozen=false}){
+export function allowRenderAsset({raw,origin,method,type,approved,demo=false,draftMode=false,dynamicDraft=false,localView=false,stagedOffline=false,localInteraction=false,handoff=false,humanAuth=false,authenticatedPreviewBlocked=false,visualAssetsFrozen=false,pageURL=''}){
  if(demo||localView||stagedOffline||localInteraction||handoff||humanAuth||authenticatedPreviewBlocked)return false;
  // Static drafts keep JavaScript disabled; permit only approved presentation assets before editing.
  if(draftMode&&!dynamicDraft){
   if(visualAssetsFrozen||!['stylesheet','font','image'].includes(type))return false;
   return versionedStaticAsset(raw,origin,method,type)||approvedStaticDependency(raw,origin,method,type,approved);
  }
- return (dynamicDraft&&versionedStaticAsset(raw,origin,method,type))||approvedStaticDependency(raw,origin,method,type,approved);
+ if(dynamicDraft&&visualAssetsFrozen)return false;
+ return (dynamicDraft&&(versionedStaticAsset(raw,origin,method,type)||reviewedDraftBootstrapAsset({raw,origin,method,type,pageURL,visualAssetsFrozen})))||approvedStaticDependency(raw,origin,method,type,approved);
 }
