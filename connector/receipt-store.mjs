@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,writeFileSync,openSync,closeSync,fsyncSync,readFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
+import {submissionRedirect} from './submission-permit.mjs';
 export function storeReceipt({entry,url,bytes,mime,directory,demo=false}){
  const type=String(mime||'').split(';')[0].trim().toLowerCase();
  const ext={'application/pdf':'pdf','text/plain':'txt'}[type];
@@ -32,9 +33,12 @@ export function responseEvidenceMetadata(directory,id){
  return {kind:'response_capture',submission:id,httpStatus:x.httpStatus,evidenceSHA256:x.evidenceSHA256,evidenceFile:id+'.response.json',evidenceStored:true,confirmed:false,submitted:false};
 }
 export function storeResponseEvidence({entry,url,title,body,directory}){
- if(!entry?.attempted||!Number.isInteger(entry.httpStatus)||entry.httpStatus<200||entry.httpStatus>=300||entry.endpoint!==url||typeof url!=='string'||url.length>2048||typeof title!=='string'||title.length>300||typeof body!=='string'||body.length>12000)throw Error('Invalid response evidence');
+ const status=entry?.responseStatus??entry?.httpStatus;
+ const direct=entry?.endpoint===url&&entry?.responseURL==null&&entry?.responseStatus==null;
+ const redirected=typeof url==='string'&&entry?.responseURL===url&&submissionRedirect(url,entry.endpoint,entry.httpStatus)===url;
+ if(!entry?.attempted||!Number.isInteger(status)||status<200||status>=300||!(direct||redirected)||typeof url!=='string'||url.length>2048||typeof title!=='string'||title.length>300||typeof body!=='string'||body.length>12000)throw Error('Invalid response evidence');
  const capture=[url,title,body],evidenceSHA256=createHash('sha256').update(JSON.stringify(capture)).digest('hex');
- const meta={kind:'response_capture',submission:entry.id,httpStatus:entry.httpStatus,evidenceSHA256,confirmed:false,submitted:false};
+ const meta={kind:'response_capture',submission:entry.id,httpStatus:status,evidenceSHA256,confirmed:false,submitted:false};
  if(entry.demo)return {...meta,evidenceStored:false,demo:true};
  const path=responseEvidencePath(directory,entry.id);
  mkdirSync(directory,{recursive:true,mode:0o700});
@@ -43,6 +47,6 @@ export function storeResponseEvidence({entry,url,title,body,directory}){
   try{writeFileSync(fd,JSON.stringify({...meta,capture}));fsyncSync(fd)}finally{closeSync(fd)}
  }
  const prior=responseEvidenceMetadata(directory,entry.id);
- if(prior.evidenceSHA256!==evidenceSHA256||prior.httpStatus!==entry.httpStatus)throw Error('Stored response evidence requires local review');
+ if(prior.evidenceSHA256!==evidenceSHA256||prior.httpStatus!==status)throw Error('Stored response evidence requires local review');
  return prior;
 }
