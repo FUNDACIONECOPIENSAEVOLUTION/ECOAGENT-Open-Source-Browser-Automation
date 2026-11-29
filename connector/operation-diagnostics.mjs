@@ -1,5 +1,6 @@
 // Exact allowlist: do not return exception text, paths, URLs or credentials.
 const codes=new Map([
+ ['Attachment file type not accepted','attachment_type_not_accepted'],['Duplicate filenames','attachment_duplicate_filename'],['Invalid attachment','attachment_invalid'],['Invalid file input','attachment_input_unavailable'],['Draft required','draft_required'],
  ['URL not allowed: use an approved HTTPS origin without query or fragment','destination_not_approved'],['Site not in reviewed catalog','destination_not_in_catalog'],['Browser timed out','browser_timeout'],['Browser process failed','browser_process_failed'],['Stale or unknown element reference','stale_reference'],
  ['Attachment selection failed','attachment_selection_failed'],['Attachment browser digest failed','attachment_browser_digest_failed'],['Stale reference','stale_reference'],
  ['Approval pending','approval_pending'],['Approval denied','approval_denied'],['Approval unavailable','approval_unavailable'],['Approval mismatched','approval_mismatched'],['Approval dependency expired','approval_dependency_expired'],
