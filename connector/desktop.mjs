@@ -113,6 +113,14 @@ const {createDocumentVault}=await import('./document-vault.mjs');
 const vault=createDocumentVault({ttl:1800000});
 const {createFileTransfer}=await import('./file-transfer.mjs');
 const transfer=createFileTransfer(vault);
+const {importChatGPTFile}=await import('./chatgpt-file-import.mjs');
+server.registerTool('ecoagent_import_chatgpt_file',{
+ description:'Import a user-authorized native ChatGPT file reference into the local document vault. Select the original file in ChatGPT. No external submission or automatic attachment.',
+ inputSchema:{file:z.object({download_url:z.string().url().max(8192),file_id:z.string().min(1).max(512),mime_type:z.string().max(200).optional(),file_name:z.string().max(180).optional()}),name:z.string().max(180).optional()},
+ annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:true},
+ _meta:{'openai/fileParams':['file']}
+},async({file,name})=>exclusive('ecoagent_import_chatgpt_file',()=>importChatGPTFile(vault,file,{name})));
+
 server.tool('ecoagent_file_transfer','Receive exact bytes of a file already created by ChatGPT, in bounded base64 chunks; no local paths, URLs, generation, or external upload. Begin with name, size and SHA256; append sequential chunks; finish to obtain a vault document ID.',{action:z.enum(['begin','append','finish','cancel']),transfer:z.string().uuid().optional(),name:z.string().max(180).optional(),size:z.number().int().positive().max(25*1024*1024).optional(),sha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),offset:z.number().int().nonnegative().optional(),data:z.string().max(87384).optional()},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_file_transfer',async()=>transfer.execute(args)));
 let approvalUI;
 async function ensureLocalUI(){if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local UI disabled');if(!approvalUI){const {startApprovalUI}=await import('./approval-ui.mjs');approvalUI=await startApprovalUI(approvals,{vault,manual,queue:pageQueue,activity,direct,pairing,missions,domains:{list:domainCatalog,enable:origin=>{if(busy||control.status().mode==='human')throw Error('Browser busy');return enableDomain(origin)}}});console.error('ECOAGENT local UI started (loopback only)')}return approvalUI}
