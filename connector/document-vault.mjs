@@ -43,9 +43,17 @@ export function createDocumentVault({clock=Date.now,ttl=900000,limit=4,maxTotal=
  return {
  status:()=>status,
  add(name,buffer){
-  expire();const mimeType=validate(name,buffer);
+  expire();const mimeType=validate(name,buffer),sha256=digest(buffer);
+  // Re-ingesting exact original bytes is explicit renewal, never a metadata-only extension.
+  // Keep the existing ID; previously issued approvals retain their original deadlines.
+  const same=[...docs.values()].find(d=>d.name===name&&d.mimeType===mimeType&&d.size===buffer.length&&d.sha256===sha256&&d.buffer.equals(buffer));
+  if(same){
+   const renewed={...same,expires:clock()+ttl};
+   persist([...docs.values()].map(d=>d.id===same.id?renewed:d));
+   docs.set(same.id,renewed);return metadata(renewed);
+  }
   if(docs.size>=limit||[...docs.values()].reduce((n,d)=>n+d.size,0)+buffer.length>maxTotal)throw Error('Document vault full');
-  const id=randomUUID(),d={id,name,mimeType,size:buffer.length,sha256:digest(buffer),expires:clock()+ttl,buffer:Buffer.from(buffer)};
+  const id=randomUUID(),d={id,name,mimeType,size:buffer.length,sha256,expires:clock()+ttl,buffer:Buffer.from(buffer)};
   try{persist([...docs.values(),d])}catch(e){d.buffer.fill(0);throw e}
   docs.set(id,d);return metadata(d);
  },
