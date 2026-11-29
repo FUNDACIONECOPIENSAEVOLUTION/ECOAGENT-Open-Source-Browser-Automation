@@ -1,3 +1,4 @@
+import {reviewedEntryURL} from './public-entry-routes.mjs';
 import {localWorkSites,localWorkOrigin} from './local-work-sites.mjs';
 // Explicit trusted public origins. No arbitrary URLs, credentials or private hosts.
 const baseline=Object.freeze(['https://example.org','https://www.grants.gov','https://www.globalgiving.org','https://www.ungm.org','https://www.minciencias.gov.co','https://minciencias.gov.co','https://www.undp.org']);
@@ -37,8 +38,9 @@ export function publicReadRedirect(location,current,origin,status,method,visited
  return {target};
 }
 
+export function readReviewedNavigationURL(raw){return reviewedEntryURL(raw,origins)||readURL(raw)}
 export function readViewURL(raw){
- try{return readURL(raw)}catch{
+ try{return readReviewedNavigationURL(raw)}catch{
   const u=new URL(raw);if(u.search||u.hash||!localWorkSites.enabled(localWorkOrigin(raw)))throw Error('URL not allowed: use an approved HTTPS origin without query or fragment');
   return u;
  }
