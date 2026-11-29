@@ -1,0 +1,11 @@
+// Prioritize visible form controls over long navigation menus in draft snapshots.
+// This changes discovery order only; existing field filters, references and action permissions remain authoritative.
+export async function formSnapshotNodes(page){
+ const controls=':is(input:not([type=hidden]),textarea,select,button,[role=button])';
+ const navigation=':is(a[href],img[alt],[role=menuitem]):not('+controls+')';
+ const primary=await page.locator(controls+':visible').elementHandles();
+ try{
+  const secondary=await page.locator(navigation+':visible').elementHandles();
+  return [...primary,...secondary];
+ }catch(error){await Promise.all(primary.map(h=>h.dispose().catch(()=>{})));throw error}
+}

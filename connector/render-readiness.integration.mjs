@@ -1,3 +1,4 @@
+import {formSnapshotNodes} from './form-snapshot-order.mjs';
 import {allowRenderAsset} from './dynamic-asset-policy.mjs';
 import {humanVerificationVisible} from './human-verification.mjs';
 import assert from 'node:assert/strict';
@@ -41,5 +42,16 @@ try{
  await dependencyPage.close();
  }
  console.log('OFFLINE APPROVED STATIC DEPENDENCY RENDER IN BOTH MODES OK');
+
+ // Regression for real application pages with large chapter/navigation menus.
+ const longMenu=await browser.newPage();
+ await longMenu.setContent('<nav>'+Array.from({length:180},(_,i)=>'<a href="/chapter/'+i+'">Chapter '+i+'</a>').join(' ')+'</nav><form><label>Chapter <select required><option>Choose</option></select></label><label>Project <input required></label><button type="submit">Submit application</button><input type="hidden" value="synthetic"></form>');
+ const ordered=await formSnapshotNodes(longMenu);
+ try{
+  const first=await Promise.all(ordered.slice(0,3).map(h=>h.evaluate(e=>e.tagName)));
+  assert.deepEqual(first,['SELECT','INPUT','BUTTON']);
+  assert.equal(ordered.length,183);
+ }finally{await Promise.all(ordered.map(h=>h.dispose()));await longMenu.close()}
+ console.log('LONG MENU FORM CONTROL PRIORITY OK');
  console.log('DELAYED DYNAMIC FORM AND BLOCKED TEMPLATE READINESS OK');
 }finally{await browser.close()}
