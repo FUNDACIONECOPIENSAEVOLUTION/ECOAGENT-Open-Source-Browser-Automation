@@ -19,7 +19,7 @@ import {createHash} from 'node:crypto';
 import {createPostPermit} from './submission-permit.mjs';
 import {authEndpoint,safeAuthRedirect,canRenewAuthPermit} from './human-auth-policy.mjs';
 import {createSubmissionLedger} from './submission-ledger.mjs';
-import {storeReceipt} from './receipt-store.mjs';
+import {storeReceipt,storeResponseEvidence} from './receipt-store.mjs';
 import {join} from 'node:path';
 const fixture='https://example.org/ecoagent-local-fixture';
 const fixtureNext=fixture+'/next';
@@ -406,9 +406,13 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(!entry.attempted||entry.httpStatus===null)return {...entry,evidenceAvailable:false};
   await assertSafePage(s);
   const url=readViewURL(s.page.url());if(url.href!==entry.endpoint)return {...entry,evidenceAvailable:false,reason:'page_changed'};
+  if(entry.httpStatus>=300&&entry.httpStatus<400)return {...entry,evidenceAvailable:false,reason:'submission_redirect_requires_manual_review'};
   const title=(await s.page.title()).slice(0,300);
   const body=(await s.page.locator('body').innerText({timeout:5000})).slice(0,12000);
-  return {...entry,evidenceAvailable:true,title,text:body,evidenceSHA256:createHash('sha256').update(JSON.stringify([url.href,title,body])).digest('hex'),confirmed:false,submitted:false};
+  const evidenceSHA256=createHash('sha256').update(JSON.stringify([url.href,title,body])).digest('hex');
+  if(entry.httpStatus<200||entry.httpStatus>=300)return {...entry,evidenceAvailable:true,title,text:body,evidenceSHA256,evidenceStored:false,reason:'non_success_response',confirmed:false,submitted:false};
+  const capture=storeResponseEvidence({entry,url:url.href,title,body,directory:join(root,'local-config','receipts')});
+  return {...entry,...capture,evidenceAvailable:true,title,text:body,confirmed:false,submitted:false};
  }),
  receiptDownload:(id,ref,element)=>run(id,async s=>{
   await assertSafePage(s);
