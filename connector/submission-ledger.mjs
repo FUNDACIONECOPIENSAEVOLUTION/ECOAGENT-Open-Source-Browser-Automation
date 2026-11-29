@@ -29,11 +29,12 @@ export function createSubmissionLedger({limit=100,clock=Date.now,directory=null}
   if(!entry.demo)persistReservation(key,entry);
   keys.add(key);recordKeys.set(entry.id,key);records.set(entry.id,entry);return copy(entry);
  },
- record(id,{attempted,httpStatus,responseURL,responseStatus}){
+ record(id,{attempted,httpStatus,responseURL,responseStatus,blockedReason}){
   const e=records.get(id);if(!e||e.state!=='reserved')throw Error('Invalid submission record');
   e.attempted=!!attempted;e.httpStatus=Number.isInteger(httpStatus)?httpStatus:null;
   e.state=!attempted?'not_observed':e.httpStatus===null?'uncertain':'response_received';
-  if(e.attempted&&Number.isInteger(responseStatus)&&responseStatus>=200&&responseStatus<300&&submissionRedirect(responseURL,e.endpoint,e.httpStatus)===responseURL){e.responseURL=responseURL;e.responseStatus=responseStatus;}
+  if(!e.attempted&&blockedReason==='submission_payload_mismatch')e.blockedReason=blockedReason;
+  if(e.attempted&&typeof responseURL==='string'&&Number.isInteger(responseStatus)&&responseStatus>=200&&responseStatus<300&&submissionRedirect(responseURL,e.endpoint,e.httpStatus)===responseURL){e.responseURL=responseURL;e.responseStatus=responseStatus;}
   if(!e.demo)persistResult(recordKeys.get(id),e);
   return copy(e);
  },
