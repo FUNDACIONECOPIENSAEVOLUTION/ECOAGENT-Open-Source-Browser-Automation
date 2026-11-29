@@ -133,6 +133,7 @@ domainStatus();refreshDomainRequest();setInterval(refreshDomainRequest,3000);ref
   }
   if(domains&&req.method==='GET'&&req.url===path+'/domains')return send(200,domains.list());
   if(domains?.disableBatch&&req.method==='POST'&&req.url===path+'/domains/disable-batch'){
+   if(req.headers.origin!==origin||req.headers['content-type']!=='application/json')return send(403,{error:'Origin denied'});
    try{let body='';for await(const c of req){body+=c;if(body.length>8192)return send(413,{error:'Too large'})}const x=JSON.parse(body);return send(200,domains.disableBatch(x.origins))}catch{return send(400,{error:'Site batch revocation unavailable'})}
   }
   if(domains?.enableBatch&&req.method==='POST'&&req.url===path+'/domains/enable-batch'){
