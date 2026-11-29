@@ -70,7 +70,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   try{
    for(const handle of nodes.slice(0,150)){
     if(fields.length>=60||!await handle.isVisible().catch(()=>false))continue;
-    const info=await handle.evaluate(e=>({tag:e.tagName.toLowerCase(),type:e.type||'',name:e.name||'',label:e.getAttribute('aria-label')||Array.from(e.labels||[]).map(l=>{const copy=l.cloneNode(true);copy.querySelectorAll('input,textarea,select,button').forEach(n=>n.remove());return copy.textContent||''}).join(' ')||e.getAttribute('placeholder')||e.getAttribute('alt')||((e.tagName==='BUTTON'||e.tagName==='A'||e.hasAttribute('role'))?e.innerText:'')||'',autocomplete:e.autocomplete||'',required:!!e.required,disabled:!!e.disabled,readOnly:!!e.readOnly,href:e.tagName==='A'?e.href:'',associatedForm:!!e.form,override:e.hasAttribute('formaction')||e.hasAttribute('formmethod')||e.hasAttribute('formenctype')||e.hasAttribute('formtarget')})).catch(()=>null);
+    const info=await handle.evaluate(e=>({tag:e.tagName.toLowerCase(),type:e.type||'',name:e.name||'',label:e.getAttribute('aria-label')||Array.from(e.labels||[]).map(l=>{const copy=l.cloneNode(true);copy.querySelectorAll('input,textarea,select,button').forEach(n=>n.remove());return copy.textContent||''}).join(' ')||e.getAttribute('placeholder')||e.getAttribute('alt')||((e.tagName==='BUTTON'||e.tagName==='A'||e.hasAttribute('role'))?e.innerText:'')||'',autocomplete:e.autocomplete||'',required:!!e.required,ariaRequired:e.getAttribute('aria-required')==='true',maxLength:Number.isInteger(e.maxLength)&&e.maxLength>=0?e.maxLength:null,disabled:!!e.disabled,readOnly:!!e.readOnly,href:e.tagName==='A'?e.href:'',associatedForm:!!e.form,override:e.hasAttribute('formaction')||e.hasAttribute('formmethod')||e.hasAttribute('formenctype')||e.hasAttribute('formtarget')})).catch(()=>null);
     if(!info)continue;
     const attachment=(s.demo||s.draftMode)&&s.status===200&&info.tag==='input'&&info.type==='file'&&!info.disabled;
     if(!attachment&&sensitiveField(info))continue;
@@ -83,7 +83,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
      if(![left,top,right,bottom].every(Number.isFinite)||right<=left||bottom<=top)return null;
      return {x:Math.floor(left),y:Math.floor(top),width:Math.ceil(right)-Math.floor(left),height:Math.ceil(bottom)-Math.floor(top)};
     }).catch(()=>null);
-    s.refs.set(id,{handle,info,href,external});fields.push({id,visualIndex:fields.length+1,viewportBounds:visual,tag:info.tag,type:info.type,label:String(info.label).replace(/\s+/g,' ').trim().slice(0,160),required:info.required,...(buttonRole(info)?{buttonRole:buttonRole(info)}:{}),draft,toggle,attachment,dynamicControl:!!dynamicControl,follow:!!href||!!external,...(external?{externalOrigin:new URL(external).origin}:{}),inViewport:visual!==null,click:!!(s.dynamicDemo&&s.page.url()===fixture&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>['expand','nextStage','previousStage'].includes(e.id)))});
+    s.refs.set(id,{handle,info,href,external});fields.push({id,visualIndex:fields.length+1,viewportBounds:visual,tag:info.tag,type:info.type,label:String(info.label).replace(/\s+/g,' ').trim().slice(0,160),required:info.required,requiredHint:!!(info.required||info.ariaRequired||/^\s*\*/.test(info.label)),...(info.maxLength!==null?{maxLength:info.maxLength}:{}),...(buttonRole(info)?{buttonRole:buttonRole(info)}:{}),draft,toggle,attachment,dynamicControl:!!dynamicControl,follow:!!href||!!external,...(external?{externalOrigin:new URL(external).origin}:{}),inViewport:visual!==null,click:!!(s.dynamicDemo&&s.page.url()===fixture&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>['expand','nextStage','previousStage'].includes(e.id)))});
    }
   }finally{for(const h of nodes)if(![...s.refs.values()].some(r=>r.handle===h))await h.dispose().catch(()=>{})}
   return {session:s.id,snapshot:s.snapshot,demo:s.demo,draftMode:s.draftMode,dynamicDraft:!!s.dynamicDraft,stagedOffline:!!s.stagedOffline,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),title:await s.page.title(),status:s.status,outcome:pageOutcome(s.status),resourceDiagnostics:s.resources.snapshot(),...(rendering?{rendering}:{}),text:(await s.page.locator('body').innerText({timeout:5000})).slice(0,5000),elements:fields};
@@ -108,6 +108,13 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   const f=await r.handle.evaluate(async e=>{
    const form=e.form;if(!e.isConnected||e.disabled||e.type!=='submit'||!form||!form.checkValidity()||e.hasAttribute('formaction')||e.hasAttribute('formmethod')||e.hasAttribute('formenctype')||e.hasAttribute('formtarget')||form.noValidate||e.formNoValidate)return null;
    if(form.target&&form.target!=='_self')return null;
+   // Some public sites indicate required fields only in their labels or ARIA.
+   for(const field of Array.from(form.elements)){
+    if(field.disabled||!['INPUT','TEXTAREA','SELECT'].includes(field.tagName)||['hidden','submit','reset','button','image'].includes(field.type)||!field.getClientRects().length)continue;
+    const label=Array.from(field.labels||[]).map(l=>{const c=l.cloneNode(true);c.querySelectorAll('input,textarea,select,button').forEach(n=>n.remove());return c.textContent||''}).join(' ');
+    const hinted=field.getAttribute('aria-required')==='true'||/^\s*\*/.test(field.getAttribute('aria-label')||label);
+    if(hinted&&!field.required&&(field.type==='file'?!field.files.length:field.type==='checkbox'||field.type==='radio'?!field.checked:!field.value.trim()))return null;
+   }
    const entries=[];for(const [key,value] of new FormData(form,e)){if(typeof value==='string')entries.push([key,value]);else{const hash=await crypto.subtle.digest('SHA-256',await value.arrayBuffer());entries.push([key,value.name,value.size,Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')]);}}
    const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(entries)));
    return {action:form.action,method:form.method,enctype:form.enctype,fieldCount:entries.length,digest:Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')};
@@ -445,8 +452,12 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
  review:(id)=>run(id,async s=>{
   await assertSafePage(s);
   if(!(s.demo||s.draftMode))throw Error('Draft mode required');
-  const fields=await s.page.locator('input,textarea,select').evaluateAll((nodes,dynamic)=>nodes.filter(e=>!e.disabled&&e.type!=='hidden'&&(dynamic||e.getClientRects().length)).map(e=>({required:e.required,filled:e.type==='checkbox'||e.type==='radio'?e.checked:!!e.value.trim(),valid:e.validity.valid})),s.dynamicDemo);
-  return {session:s.id,demo:s.demo,fields,ready:fields.length>0&&fields.every(f=>f.valid&&(!f.required||f.filled)),submitted:false};
+  const fields=await s.page.locator('input,textarea,select').evaluateAll((nodes,dynamic)=>nodes.filter(e=>!e.disabled&&!['hidden','submit','reset','button','image'].includes(e.type)&&(dynamic||e.getClientRects().length)).map(e=>{
+   const label=Array.from(e.labels||[]).map(l=>{const c=l.cloneNode(true);c.querySelectorAll('input,textarea,select,button').forEach(n=>n.remove());return c.textContent||''}).join(' ');
+   const requiredHint=e.required||e.getAttribute('aria-required')==='true'||/^\\s*\\*/.test(e.getAttribute('aria-label')||label);
+   return {required:e.required,requiredHint,filled:e.type==='checkbox'||e.type==='radio'?e.checked:e.type==='file'?e.files.length>0:!!e.value.trim(),valid:e.validity.valid};
+  }),s.dynamicDemo);
+  return {session:s.id,demo:s.demo,fields,ready:fields.length>0&&fields.every(f=>f.valid&&(!f.requiredHint||f.filled)),submitted:false};
  }),
  capture:(id)=>run(id,async s=>{
   if(!s.demo)throw Error('Capture limited to offline fixture');
