@@ -1,4 +1,5 @@
 import {reviewedEntryRequest} from './public-entry-routes.mjs';
+import {filePickerPresentation} from './file-picker-presentation.mjs';
 import {formSnapshotNodes} from './form-snapshot-order.mjs';
 import {buttonRole} from './form-control-diagnostics.mjs';
 import {localWorkSites,localWorkRequestAllowed} from './local-work-sites.mjs';
@@ -66,12 +67,16 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(rendering){const delayedReason=await manualReason(s);if(delayedReason)return pauseForHuman(s,delayedReason);await assertSafePage(s)}
 
   for(const r of s.refs.values())await r.handle.dispose().catch(()=>{});s.refs.clear();s.snapshot=randomUUID();
-  const fields=[];const nodes=s.draftMode||s.demo?await formSnapshotNodes(s.page):await s.page.locator('input,textarea,select,button,a[href],img[alt],[role=button],[role=menuitem]').elementHandles();
+  const fields=[];const nodes=s.draftMode||s.demo?await formSnapshotNodes(s.page,{includeFilePickers:!!s.dynamicDraft}):await s.page.locator('input,textarea,select,button,a[href],img[alt],[role=button],[role=menuitem]').elementHandles();
   try{
    for(const handle of nodes.slice(0,150)){
-    if(fields.length>=60||!await handle.isVisible().catch(()=>false))continue;
+    if(fields.length>=60)continue;
+    const visibleControl=await handle.isVisible().catch(()=>false);
+    const picker=!visibleControl&&s.dynamicDraft?await handle.evaluate(filePickerPresentation).catch(()=>null):null;
+    if(!visibleControl&&!picker)continue;
     const info=await handle.evaluate(e=>({tag:e.tagName.toLowerCase(),type:e.type||'',name:e.name||'',label:e.getAttribute('aria-label')||Array.from(e.labels||[]).map(l=>{const copy=l.cloneNode(true);copy.querySelectorAll('input,textarea,select,button').forEach(n=>n.remove());return copy.textContent||''}).join(' ')||e.getAttribute('placeholder')||e.getAttribute('alt')||((e.tagName==='BUTTON'||e.tagName==='A'||e.hasAttribute('role'))?e.innerText:'')||'',autocomplete:e.autocomplete||'',required:!!e.required,ariaRequired:e.getAttribute('aria-required')==='true',maxLength:Number.isInteger(e.maxLength)&&e.maxLength>=0?e.maxLength:null,disabled:!!e.disabled,readOnly:!!e.readOnly,href:e.tagName==='A'?e.href:'',associatedForm:!!e.form,override:e.hasAttribute('formaction')||e.hasAttribute('formmethod')||e.hasAttribute('formenctype')||e.hasAttribute('formtarget')})).catch(()=>null);
     if(!info)continue;
+    if(picker)info.label=picker.label;
     const attachment=(s.demo||s.draftMode)&&s.status===200&&info.tag==='input'&&info.type==='file'&&!info.disabled;
     if(!attachment&&sensitiveField(info))continue;
     const id=randomUUID();let href=null,external=null;if(info.href)try{const u=readViewURL(info.href);if(u.origin===s.origin&&(!s.demo||u.href===fixtureNext||u.href===fixture))href=u.href;else if(!s.demo&&!s.draftMode&&s.status===200)external=u.href}catch{}
@@ -83,7 +88,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
      if(![left,top,right,bottom].every(Number.isFinite)||right<=left||bottom<=top)return null;
      return {x:Math.floor(left),y:Math.floor(top),width:Math.ceil(right)-Math.floor(left),height:Math.ceil(bottom)-Math.floor(top)};
     }).catch(()=>null);
-    s.refs.set(id,{handle,info,href,external});fields.push({id,visualIndex:fields.length+1,viewportBounds:visual,tag:info.tag,type:info.type,label:String(info.label).replace(/\s+/g,' ').trim().slice(0,160),required:info.required,requiredHint:!!(info.required||info.ariaRequired||/^\s*\*/.test(info.label)),...(info.maxLength!==null?{maxLength:info.maxLength}:{}),...(buttonRole(info)?{buttonRole:buttonRole(info)}:{}),draft,toggle,attachment,dynamicControl:!!dynamicControl,follow:!!href||!!external,...(external?{externalOrigin:new URL(external).origin}:{}),inViewport:visual!==null,click:!!(s.dynamicDemo&&s.page.url()===fixture&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>['expand','nextStage','previousStage'].includes(e.id)))});
+    s.refs.set(id,{handle,info,href,external,picker});fields.push({id,visualIndex:fields.length+1,viewportBounds:visual,tag:info.tag,type:info.type,label:String(info.label).replace(/\s+/g,' ').trim().slice(0,160),required:info.required,requiredHint:!!(info.required||info.ariaRequired||/^\s*\*/.test(info.label)),...(info.maxLength!==null?{maxLength:info.maxLength}:{}),...(buttonRole(info)?{buttonRole:buttonRole(info)}:{}),draft,toggle,attachment,...(picker?{filePickerPresentation:picker.kind,offlineSelectionOnly:true}:{}),dynamicControl:!!dynamicControl,follow:!!href||!!external,...(external?{externalOrigin:new URL(external).origin}:{}),inViewport:visual!==null,click:!!(s.dynamicDemo&&s.page.url()===fixture&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>['expand','nextStage','previousStage'].includes(e.id)))});
    }
   }finally{for(const h of nodes)if(![...s.refs.values()].some(r=>r.handle===h))await h.dispose().catch(()=>{})}
   return {session:s.id,snapshot:s.snapshot,demo:s.demo,draftMode:s.draftMode,dynamicDraft:!!s.dynamicDraft,stagedOffline:!!s.stagedOffline,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),title:await s.page.title(),status:s.status,outcome:pageOutcome(s.status),resourceDiagnostics:s.resources.snapshot(),...(rendering?{rendering}:{}),text:(await s.page.locator('body').innerText({timeout:5000})).slice(0,5000),elements:fields};
@@ -128,6 +133,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(!(s.demo||s.draftMode)||s.status!==200)throw new StaleReferenceError('Draft required');
   const r=findRef(ref,s.snapshot,s.refs,element);
   if(r.info.tag!=='input'||r.info.type!=='file')throw new StaleReferenceError('Invalid file input');
+  if(r.picker&&JSON.stringify(await r.handle.evaluate(filePickerPresentation))!==JSON.stringify(r.picker))throw new StaleReferenceError('Invalid file input');
   const state=await r.handle.evaluate(e=>({valid:e.isConnected&&e.type==='file'&&!e.disabled,multiple:e.multiple,existingFiles:e.files.length,accept:e.accept}));
   if(!state.valid)throw new StaleReferenceError('Invalid file input');
   try{validateFileSelection(state,documents)}catch(e){throw new StaleReferenceError(e.message)}
@@ -373,7 +379,8 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(!(s.demo||s.draftMode)||s.status!==200)throw Error('Static draft required');
   const r=findRef(ref,s.snapshot,s.refs,element);
   if(r.info.tag!=='input'||r.info.type!=='file'||r.info.disabled||!await r.handle.evaluate(e=>e.isConnected&&e.type==='file'&&!e.disabled))throw Error('Invalid file input');
-  return {session:s.id,snapshot:s.snapshot,element,url:s.page.url(),tab:s.tabs.indexOf(s.page)+1,label:String(r.info.label).trim().slice(0,160),existingFiles:await r.handle.evaluate(e=>e.files.length),multiple:await r.handle.evaluate(e=>e.multiple),accept:await r.handle.evaluate(e=>e.accept)};
+  if(r.picker&&JSON.stringify(await r.handle.evaluate(filePickerPresentation))!==JSON.stringify(r.picker))throw new StaleReferenceError('Invalid file input');
+  return {session:s.id,snapshot:s.snapshot,element,url:s.page.url(),tab:s.tabs.indexOf(s.page)+1,...(r.picker?{filePickerPresentation:r.picker.kind,offlineSelectionOnly:true}:{}),label:String(r.info.label).trim().slice(0,160),existingFiles:await r.handle.evaluate(e=>e.files.length),multiple:await r.handle.evaluate(e=>e.multiple),accept:await r.handle.evaluate(e=>e.accept)};
  }),
  attachDocument:(id,ref,element,document)=>run(id,async s=>{
   const result=await attachFiles(s,ref,element,[document]),f=result.files[0];
