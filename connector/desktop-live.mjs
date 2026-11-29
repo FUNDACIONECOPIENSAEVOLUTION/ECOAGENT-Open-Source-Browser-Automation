@@ -1,3 +1,4 @@
+import {humanVerificationVisible} from './human-verification.mjs';
 import {validateFileSelection} from './form-attachment-policy.mjs';
 import {observeRender} from './render-readiness.mjs';
 import {versionedStaticAsset} from './dynamic-asset-policy.mjs';
@@ -34,22 +35,30 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   for(const frame of s.page.frames())if(await frame.locator('input[type=password],input[autocomplete=one-time-code]').count())return true;
   return false;
  }
+ async function manualReason(s){
+  if(s.demo)return null;
+  if(await authenticationRequired(s))return 'authentication_required';
+  if(await humanVerificationVisible(s.page))return 'human_verification_required';
+  return null;
+ }
+ async function pauseForHuman(s,reason){
+  for(const r of s.refs.values())await r.handle.dispose().catch(()=>{});
+  s.refs.clear();s.snapshot=randomUUID();s.handoff=true;s.manualReason=reason;
+  return {session:s.id,snapshot:s.snapshot,blocked:true,reason,manualRequired:true,submitted:false,elements:[]};
+ }
  async function assertSafePage(s){
   if(s.demo)return;
   const u=readURL(s.page.url());
   if(u.origin!==s.origin)throw Error('Origin changed');
-  if(await authenticationRequired(s))throw new StaleReferenceError('Authentication screen; manual access required');
+  const reason=await manualReason(s);if(reason){await pauseForHuman(s,reason);throw new StaleReferenceError(reason==='authentication_required'?'Authentication screen; manual access required':'Human verification required')}
  }
  async function inspect(s){
   if(!s.demo){const u=readURL(s.page.url());if(u.origin!==s.origin)throw Error('Origin changed');}
-  if(await authenticationRequired(s)){
-   for(const r of s.refs.values())await r.handle.dispose().catch(()=>{});s.refs.clear();s.snapshot=randomUUID();s.handoff=true;
-   return {session:s.id,snapshot:s.snapshot,blocked:true,reason:'authentication_required',manualRequired:true,submitted:false,elements:[]};
-  }
-  if(!s.humanAuth)s.handoff=false;await assertSafePage(s);
+  const reason=await manualReason(s);if(reason)return pauseForHuman(s,reason);
+  if(!s.humanAuth){s.handoff=false;s.manualReason=null;}await assertSafePage(s);
   const rendering=(s.dynamicDraft||s.dynamicDemo)?await observeRender(s.page,s.status,()=>Object.entries(s.resources.snapshot().counts).filter(([k])=>/^(policy_block|draft_url_block|redirect_block):/.test(k)).reduce((sum,[,n])=>sum+n,0)):null;
   // A delayed page can reveal authentication fields; re-check before exposing metadata.
-  if(rendering)await assertSafePage(s);
+  if(rendering){const delayedReason=await manualReason(s);if(delayedReason)return pauseForHuman(s,delayedReason);await assertSafePage(s)}
 
   for(const r of s.refs.values())await r.handle.dispose().catch(()=>{});s.refs.clear();s.snapshot=randomUUID();
   const fields=[];const nodes=await s.page.locator('input,textarea,select,button,a[href],img[alt],[role=button],[role=menuitem]').elementHandles();
@@ -188,14 +197,14 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
    s.authenticatedPreviewBlocked=true;
    s.humanAuth={permit:createPostPermit(endpoint),expires:Date.now()+120000};
   }
-  s.handoff=true;await s.page.bringToFront();return {humanReady:true,authenticationPermit:!!s.humanAuth};
+  s.handoff=true;await s.page.bringToFront();return {humanReady:true,reason:s.manualReason||null,authenticationPermit:!!s.humanAuth};
  }),
  humanRelease:(id)=>run(id,async s=>{
-  if(await authenticationRequired(s))return {blocked:true,reason:'authentication_required'};
+  const reason=await manualReason(s);if(reason)return {blocked:true,reason,manualRequired:true};
   s.humanAuth=null;
   const state=await inspect(s);s.handoff=false;return state;
  }),
- current:()=>session?{session:session.id,tab:session.tabs.indexOf(session.page)+1,demo:session.demo,draftMode:session.draftMode,handoff:!!session.handoff,visible,publicOrigin:session.demo?'':session.handoff||session.authenticatedPreviewBlocked?'':(()=>{try{return new URL(session.page.url()).origin}catch{return ''}})()}:null,
+ current:()=>session?{session:session.id,tab:session.tabs.indexOf(session.page)+1,demo:session.demo,draftMode:session.draftMode,handoff:!!session.handoff,manualReason:session.manualReason||null,visible,publicOrigin:session.demo?'':session.handoff||session.authenticatedPreviewBlocked?'':(()=>{try{return new URL(session.page.url()).origin}catch{return ''}})()}:null,
  inspect:id=>run(id,inspect),
  locate:(id,query)=>run(id,async s=>{
   await assertSafePage(s);
@@ -330,6 +339,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   return {...await inspect(s),networkRequestsBlocked:blocked,externalActionConfirmed:false,submitted:false};
  }),
  toggle:(id,ref,element,checked)=>run(id,async s=>{
+  await assertSafePage(s);
   if(!(s.demo||s.draftMode)||s.status!==200)throw Error('Static draft mode required');
   const r=findRef(ref,s.snapshot,s.refs,element);
   if(sensitiveField(r.info)||r.info.tag!=='input'||!['checkbox','radio'].includes(r.info.type)||(!checked&&r.info.type==='radio'))throw Error('Not an eligible toggle');
@@ -340,6 +350,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   return {...await inspect(s),checked};
  }),
  attachmentTarget:(id,ref,element)=>run(id,async s=>{
+  await assertSafePage(s);
   if(!(s.demo||s.draftMode)||s.status!==200)throw Error('Static draft required');
   const r=findRef(ref,s.snapshot,s.refs,element);
   if(r.info.tag!=='input'||r.info.type!=='file'||r.info.disabled||!await r.handle.evaluate(e=>e.isConnected&&e.type==='file'&&!e.disabled))throw Error('Invalid file input');
@@ -421,6 +432,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   return {data:bytes.toString('base64'),mimeType:'image/jpeg',sha256:createHash('sha256').update(bytes).digest('hex')};
  },
  review:(id)=>run(id,async s=>{
+  await assertSafePage(s);
   if(!(s.demo||s.draftMode))throw Error('Draft mode required');
   const fields=await s.page.locator('input,textarea,select').evaluateAll((nodes,dynamic)=>nodes.filter(e=>!e.disabled&&e.type!=='hidden'&&(dynamic||e.getClientRects().length)).map(e=>({required:e.required,filled:e.type==='checkbox'||e.type==='radio'?e.checked:!!e.value.trim(),valid:e.validity.valid})),s.dynamicDemo);
   return {session:s.id,demo:s.demo,fields,ready:fields.length>0&&fields.every(f=>f.valid&&(!f.required||f.filled)),submitted:false};
@@ -432,6 +444,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   return {data:bytes.toString('base64'),mimeType:'image/jpeg',sha256:createHash('sha256').update(bytes).digest('hex')};
  }),
  verify:(id,ref,element,value)=>run(id,async s=>{
+  await assertSafePage(s);
   if(!(s.demo||s.draftMode))throw Error('Draft mode required');
   const r=findRef(ref,s.snapshot,s.refs,element);validateDraft(r.info,value);
   const matches=await r.handle.evaluate((e,v)=>e.tagName==='SELECT'?e.selectedOptions[0]?.label===v:e.value===v,value);
