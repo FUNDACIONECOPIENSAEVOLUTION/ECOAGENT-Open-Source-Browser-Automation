@@ -13,3 +13,15 @@ test('anonymous main-document redirect follows only safe unseen same-origin dest
 test('observed public library origins are opt-in static dependencies, never navigation grants',()=>{const cdn='https://code.jquery.com';assert.equal(domainCatalog().find(x=>x.origin===cdn).purpose,'static-assets');assert.equal(approvedAssetOrigins().includes(cdn),false);assert.throws(()=>readURL(cdn+'/jquery.js'));enableDomains([cdn]);assert.equal(approvedAssetOrigins().includes(cdn),true);assert.equal(origins.includes(cdn),false);assert.throws(()=>readURL(cdn+'/jquery.js'));assert.equal(approvedAssetOrigins().includes('https://www.googletagmanager.com'),false);assert.equal(domainCatalog().find(x=>x.origin==='https://www.comeet.co').enabled,false)});
 
 test('Ecopiensa GitHub Pages is an exact locally enabled public work origin',()=>{const site='https://fundacionecopiensaevolution.github.io';assert.equal(domainCatalog().find(x=>x.origin===site).enabled,false);assert.throws(()=>readURL(site+'/'));enableDomains([site]);assert.equal(readURL(site+'/ecoguia-ecoaldea/').origin,site);for(const url of ['https://other.github.io/','https://fundacionecopiensaevolution.github.io.evil.net/','http://fundacionecopiensaevolution.github.io/'])assert.throws(()=>readURL(url));assert.equal(requestAllowed(site+'/index.html',site,'POST'),false)});
+
+
+test('newly observed CDN entries remain disabled until local opt-in and never become navigation origins',()=>{
+ const cdns=['https://d13mwkvpspjvzo.cloudfront.net','https://netdna.bootstrapcdn.com'];
+ for(const origin of cdns){
+  assert.deepEqual(domainCatalog().find(r=>r.origin===origin),{origin,enabled:false,purpose:'static-assets'});
+  assert.equal(approvedAssetOrigins().includes(origin),false);assert.throws(()=>readURL(origin+'/app.js'));
+ }
+ enableDomains(cdns);
+ for(const origin of cdns){assert.equal(approvedAssetOrigins().includes(origin),true);assert.equal(origins.includes(origin),false);assert.throws(()=>readURL(origin+'/app.js'))}
+ assert.equal(approvedAssetOrigins().includes('https://other.cloudfront.net'),false);
+});
