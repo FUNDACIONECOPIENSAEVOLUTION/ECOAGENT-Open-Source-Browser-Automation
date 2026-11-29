@@ -1,7 +1,7 @@
 // Explicit trusted public origins. No arbitrary URLs, credentials or private hosts.
 const baseline=Object.freeze(['https://example.org','https://www.grants.gov','https://www.globalgiving.org','https://www.ungm.org','https://www.minciencias.gov.co','https://minciencias.gov.co','https://www.undp.org']);
 // Only locally enabled, explicitly reviewed public sites; never accept arbitrary hosts.
-const candidates=Object.freeze(['https://www.awesomefoundation.org','https://thepollinationproject.org','https://thepollinationproject.smapply.us','https://nlnet.nl','https://claude.com','https://opportunities.arki1.com','https://docs.google.com','https://drive.google.com','https://forms.gle','https://co.linkedin.com','https://comeet.com']);
+const candidates=Object.freeze(['https://www.awesomefoundation.org','https://thepollinationproject.org','https://thepollinationproject.smapply.us','https://nlnet.nl','https://claude.com','https://opportunities.arki1.com','https://docs.google.com','https://drive.google.com','https://forms.gle','https://co.linkedin.com','https://comeet.com','https://www.comeet.com']);
 const enabled=new Set();
 export let origins=Object.freeze([...baseline]);
 export function domainCatalog(){return candidates.map(origin=>({origin,enabled:enabled.has(origin)}))}
