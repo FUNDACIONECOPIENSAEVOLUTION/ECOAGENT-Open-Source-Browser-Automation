@@ -14,6 +14,17 @@ try{
  await page.setContent('<main>{{ position.name }}</main><iframe src="about:blank"></iframe>');
  r=await observeRender(page,200,()=>3,{waitMs:300});
  assert.equal(r.state,'unresolved_template');assert.equal(r.controls,0);assert.equal(r.blocked,3);assert.equal(r.frames,1);assert.equal(requests,0);
+ // A button rendered first must not end the dynamic field wait prematurely.
+ await page.setContent('<button>Open application</button><main id="fields"></main><script>setTimeout(()=>{document.querySelector("#fields").innerHTML="<label>Project <input required></label><input type=file>"},450)</script>');
+ r=await observeRender(page,200,()=>0,{waitMs:2000,waitForFields:true});
+ assert.equal(r.interactionStage,'fields_detected');assert.equal(r.editableFields,1);assert.equal(r.fileInputs,1);assert.equal(r.unassociatedButtons,1);assert.equal(r.formReady,false);
+ await page.setContent('<button>Open application</button><input disabled><input type=hidden><iframe src="about:blank"></iframe>');
+ r=await observeRender(page,200,()=>2,{waitMs:200,waitForFields:true});
+ assert.equal(r.interactionStage,'button_only');assert.equal(r.editableFields,0);assert.equal(r.visibleFrames,1);assert.equal(r.nativeSubmit,0);assert.equal(r.formReady,false);
+ await page.setContent('<form><input required><button>Send</button></form>');
+ r=await observeRender(page,200,()=>0,{waitForFields:true});
+ assert.equal(r.interactionStage,'fields_detected');assert.equal(r.nativeSubmit,1);assert.equal(r.formReady,false);
+ console.log('FORM STAGES AND DELAYED FIELD DISCOVERY OK');
  // Only detect a synthetic visible marker, never inspect or solve a challenge.
  await page.setContent('<label>Project <input id="project"></label><iframe title="CAPTCHA" hidden src="about:blank"></iframe>');
  await page.locator('#project').fill('Preserve this draft');
