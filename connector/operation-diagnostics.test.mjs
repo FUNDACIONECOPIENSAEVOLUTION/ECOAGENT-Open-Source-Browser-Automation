@@ -4,3 +4,5 @@ test('operation diagnostics use fixed codes, deny automatic retry and redact unk
 test('attachment stage errors are distinct and never retried',()=>{for(const [message,code] of [['Attachment selection failed','attachment_selection_failed'],['Attachment browser digest failed','attachment_browser_digest_failed']])assert.deepEqual(operationDiagnostic(new Error(message)),{error:code,requiresReview:true,automaticRetry:false})});
 
 test('destination failures are actionable without exposing URLs',()=>{for(const [message,code] of [['URL not allowed: use an approved HTTPS origin without query or fragment','destination_not_approved'],['Site not in reviewed catalog','destination_not_in_catalog'],['Browser timed out','browser_timeout'],['Browser process failed','browser_process_failed']])assert.deepEqual(operationDiagnostic(new Error(message)),{error:code,requiresReview:true,automaticRetry:false})});
+
+test('unsupported submission target is actionable without authorizing a retry',()=>assert.deepEqual(operationDiagnostic(new Error('Unsupported submission target')),{error:'submission_target_unsupported',requiresReview:true,automaticRetry:false}));
