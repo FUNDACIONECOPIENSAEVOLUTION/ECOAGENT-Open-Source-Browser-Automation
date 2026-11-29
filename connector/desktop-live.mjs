@@ -1,4 +1,4 @@
-import {localWorkSites} from './local-work-sites.mjs';
+import {localWorkSites,localWorkRequestAllowed} from './local-work-sites.mjs';
 import {humanVerificationVisible} from './human-verification.mjs';
 import {validateFileSelection} from './form-attachment-policy.mjs';
 import {observeRender} from './render-readiness.mjs';
@@ -155,8 +155,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     const req=r.request();
     if(s.localView){
      if(s.localInteraction)s.localInteraction.blocked++;
-     if(s.stagedOffline||s.localInteraction||!localWorkSites.enabled(s.origin)||!requestAllowed(req.url(),s.origin,req.method())||req.postDataBuffer()!==null){s.resources.record('policy_block',req.resourceType());return r.abort()}
-     const destination=new URL(req.url());if(destination.search&&!versionedStaticAsset(req.url(),s.origin,req.method(),req.resourceType())){s.resources.record('draft_url_block',req.resourceType(),req.url());return r.abort()}
+     if(!localWorkRequestAllowed({raw:req.url(),origin:s.origin,method:req.method(),type:req.resourceType(),body:req.postDataBuffer(),enabled:localWorkSites.enabled(s.origin),stagedOffline:s.stagedOffline,localInteraction:!!s.localInteraction})){s.resources.record('policy_block',req.resourceType(),req.url());return r.abort()}
      try{const res=await publicFetch(req.url(),{method:req.method(),timeout:15000,maxBytes:8*1024*1024});try{if(res.status()>=300&&res.status()<400)return await r.abort();return await fulfillPublicResponse(r,res)}finally{await res.dispose()}}catch{return r.abort().catch(()=>{})}
     }
     if(s.stagedOffline&&!demo){s.resources.record('policy_block',req.resourceType());return r.abort()}
