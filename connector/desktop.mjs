@@ -40,7 +40,7 @@ const result=x=>({content:[{type:'text',text:JSON.stringify(x)}]});
 let busy=false;
 const {createControl}=await import('./manual-control.mjs');
 const control=createControl();
-server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.67.0',browserEngine:browserEngineName(),alternativeBrowserEngine:'chromium',publicReadOrigins:origins,publicDomainCatalog:domainCatalog(),reviewedDomainPersistence:reviewedDomains.status(),localWorkSites:localWorkSites.list(),chromeDirect:direct.health()}));
+server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.67.0',browserEngine:browserEngineName(),alternativeBrowserEngine:'chromium',publicReadOrigins:origins,publicDomainCatalog:domainCatalog(),reviewedDomainPersistence:reviewedDomains.status(),documentPersistence:vault.status(),localWorkSites:localWorkSites.list(),chromeDirect:direct.health()}));
 async function readPage(url){
  const u=readURL(url);
  const output=await new Promise((resolve,reject)=>{
@@ -108,7 +108,9 @@ server.tool('ecoagent_preview','Return a masked screenshot of an approved anonym
 const {createApprovals,actionDigest}=await import('./approval-policy.mjs');
 const approvals=createApprovals({ttl:240000});
 const {createDocumentVault}=await import('./document-vault.mjs');
-const vault=createDocumentVault({ttl:1800000});
+const {createDocumentRestartStore}=await import('./document-restart-store.mjs');
+const persistDocuments=process.platform==='win32'&&process.env.ECOAGENT_ENABLE_APPROVAL_UI==='1';
+const vault=createDocumentVault({ttl:1800000,store:persistDocuments?createDocumentRestartStore({directory:join(root,'local-config','document-vault'),keyStore:createDirectProtectedStore({directory:join(root,'local-config','document-vault-key')})}):null});
 const {createFileTransfer}=await import('./file-transfer.mjs');
 const transfer=createFileTransfer(vault);
 server.tool('ecoagent_file_transfer','Receive exact bytes of a file already created by ChatGPT, in bounded base64 chunks; no local paths, URLs, generation, or external upload. Begin with name, size and SHA256; append sequential chunks; finish to obtain a vault document ID.',{action:z.enum(['begin','append','finish','cancel']),transfer:z.string().uuid().optional(),name:z.string().max(180).optional(),size:z.number().int().positive().max(25*1024*1024).optional(),sha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),offset:z.number().int().nonnegative().optional(),data:z.string().max(87384).optional()},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_file_transfer',async()=>transfer.execute(args)));
