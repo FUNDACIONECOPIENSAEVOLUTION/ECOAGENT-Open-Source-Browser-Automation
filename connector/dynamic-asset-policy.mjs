@@ -43,3 +43,10 @@ export function staticQueryShape(raw,type){
   return 'recognized_version';
  }catch{return 'invalid_public_url'}
 }
+
+ // Anonymous public rendering and dynamic drafts share the same reviewed asset permissions.
+export function allowRenderAsset({raw,origin,method,type,approved,demo=false,draftMode=false,dynamicDraft=false,localView=false,stagedOffline=false,localInteraction=false,handoff=false,humanAuth=false,authenticatedPreviewBlocked=false}){
+ if(demo||localView||stagedOffline||localInteraction||handoff||humanAuth||authenticatedPreviewBlocked)return false;
+ if(draftMode&&!dynamicDraft)return false;
+ return (dynamicDraft&&versionedStaticAsset(raw,origin,method,type))||approvedStaticDependency(raw,origin,method,type,approved);
+}
