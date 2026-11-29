@@ -5,7 +5,8 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {browserEngineName} from './browser-engine.mjs';
-import {origins,readURL,domainCatalog,enableDomain} from './desktop-policy.mjs';
+import {origins,readURL,domainCatalog,enableDomain,enableDomains} from './desktop-policy.mjs';
+import {createDomainRequest} from './domain-request.mjs';
 import {discover,validateDiscovery} from './desktop-discovery.mjs';
 import {createSessions} from './desktop-sessions.mjs';
 import {createLive} from './desktop-live.mjs';
@@ -106,8 +107,10 @@ const vault=createDocumentVault({ttl:1800000});
 const {createFileTransfer}=await import('./file-transfer.mjs');
 const transfer=createFileTransfer(vault);
 server.tool('ecoagent_file_transfer','Receive exact bytes of a file already created by ChatGPT, in bounded base64 chunks; no local paths, URLs, generation, or external upload. Begin with name, size and SHA256; append sequential chunks; finish to obtain a vault document ID.',{action:z.enum(['begin','append','finish','cancel']),transfer:z.string().uuid().optional(),name:z.string().max(180).optional(),size:z.number().int().positive().max(25*1024*1024).optional(),sha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),offset:z.number().int().nonnegative().optional(),data:z.string().max(87384).optional()},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_file_transfer',async()=>transfer.execute(args)));
+const domainRequests=createDomainRequest({catalog:domainCatalog,enable:list=>{if(busy||control.status().mode==='human')throw Error('Browser busy');return enableDomains(list)}});
 let approvalUI;
-async function ensureLocalUI(){if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local UI disabled');if(!approvalUI){const {startApprovalUI}=await import('./approval-ui.mjs');approvalUI=await startApprovalUI(approvals,{vault,manual,queue:pageQueue,activity,direct,pairing,missions,domains:{list:domainCatalog,enable:origin=>{if(busy||control.status().mode==='human')throw Error('Browser busy');return enableDomain(origin)}}});console.error('ECOAGENT local UI started (loopback only)')}return approvalUI}
+async function ensureLocalUI(){if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local UI disabled');if(!approvalUI){const {startApprovalUI}=await import('./approval-ui.mjs');approvalUI=await startApprovalUI(approvals,{vault,manual,queue:pageQueue,activity,direct,pairing,missions,domainRequests,domains:{list:domainCatalog,enable:origin=>{if(busy||control.status().mode==='human')throw Error('Browser busy');return enableDomain(origin)}}});console.error('ECOAGENT local UI started (loopback only)')}return approvalUI}
+server.tool('ecoagent_request_domains','Request local approval for up to ten exact reviewed public origins. Lists pending or decided request; cannot approve, navigate, upload or submit.',{action:z.enum(['request','status']),description:z.string().max(300).optional(),origins:z.array(z.string().url().max(512)).min(1).max(10).optional()},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_request_domains',async()=>{if(args.action==='status')return {request:domainRequests.list()};await ensureLocalUI();return {request:domainRequests.request({description:args.description,origins:args.origins}),approved:false}}));
 server.tool('ecoagent_request_demo_approval','Request local human approval for a synthetic document action. Does not authorize or execute the action.',{session:sessionId,action:z.enum(['demo-attach','demo-download'])},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,action})=>exclusive('ecoagent_request_demo_approval',async()=>{
  if(process.env.ECOAGENT_ENABLE_APPROVAL_UI!=='1')throw Error('Local approval UI disabled');
  const s=await live.inspect(session);if(!s.demo)throw Error('Demo session required');
