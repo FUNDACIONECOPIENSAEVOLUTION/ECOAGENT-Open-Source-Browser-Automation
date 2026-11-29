@@ -1,5 +1,6 @@
 // Exact allowlist: do not return exception text, paths, URLs or credentials.
 const codes=new Map([
+ ['Attachment file type not accepted','attachment_type_not_accepted'],['Invalid attachment','attachment_invalid'],['Invalid file input','attachment_input_unavailable'],['Duplicate filenames','attachment_duplicate_filename'],
  ['Invalid ChatGPT file origin','chatgpt_file_origin_invalid'],['Invalid ChatGPT file reference','chatgpt_file_reference_invalid'],['ChatGPT file origin not approved','chatgpt_file_origin_not_approved'],['ChatGPT file download failed','chatgpt_file_download_failed'],['ChatGPT file signature mismatch','chatgpt_file_signature_mismatch'],['Invalid file metadata','file_metadata_invalid'],['Document vault full','document_vault_full'],
  ['private_destination','private_destination'],['public_request_failed','public_request_failed'],['public_request_timeout','public_request_timeout'],['response_too_large','response_too_large'],
  ['invalid_url','invalid_url'],['url_not_allowed','url_not_allowed'],
