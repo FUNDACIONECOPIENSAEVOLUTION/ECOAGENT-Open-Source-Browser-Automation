@@ -1,7 +1,7 @@
 import {fetchPublicRoute,fulfillPublicResponse,publicFetch} from './public-network.mjs';
 import {randomUUID} from 'node:crypto';
 import {classifyReadError} from './navigation-diagnostics.mjs';
-import {launchBrowser,launchProfile} from './browser-engine.mjs';
+import {launchBrowser,launchProfile,browserLaunchEnv} from './browser-engine.mjs';
 import {readURL,requestAllowed,pageOutcome,safeReadRedirect} from './desktop-policy.mjs';
 import {createResourceDiagnostics} from './resource-diagnostics.mjs';
 import {canDraft,validateDraft,findRef,StaleReferenceError} from './desktop-live-policy.mjs';
@@ -119,7 +119,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   // Import lazily: health and invalid-input tests work without browser installation.
   const {chromium}=await import('playwright');
   if(profileLease)visible=true;
-  const launchOptions={headless:!visible,chromiumSandbox:true,timeout:15000,env:Object.fromEntries(Object.entries(process.env).filter(([k])=>!/(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)/i.test(k)))};
+  const launchOptions={headless:!visible,chromiumSandbox:true,timeout:15000,env:browserLaunchEnv(process.env,{visible})};
   const persistent=profileLease?await launchProfile(chromium,profileLease.directory,{...launchOptions,engine:profileLease.engine}):null;
   const browser=persistent?{close:()=>persistent.close()}:await launchBrowser(chromium,launchOptions,{fixture:demo});
   const s={id:randomUUID(),browser,origin:u.origin,demo,draftMode,dynamicDemo:demo&&dynamicDemo,dynamicDraft:!demo&&draftMode&&dynamicDraft,tabs:[],refs:new Map(),active:true,resources:createResourceDiagnostics(),profileLease,profile:profileLease?{name:profileLease.name,engine:profileLease.engine}:null,handoff:!!profileLease,authenticatedPreviewBlocked:!!profileLease};session=s;
