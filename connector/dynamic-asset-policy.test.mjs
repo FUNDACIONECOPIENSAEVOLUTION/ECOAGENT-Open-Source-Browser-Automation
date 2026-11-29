@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {versionedStaticAsset,approvedStaticDependency,allowRenderAsset} from './dynamic-asset-policy.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {versionedStaticAsset,approvedStaticDependency,allowRenderAsset,reviewedDraftBootstrapAsset} from './dynamic-asset-policy.mjs';
 const origin='https://www.comeet.com';
 test('allow cache-busted static resources on the same origin only',()=>{assert.equal(versionedStaticAsset(origin+'/app.js?v=1.2.3',origin,'GET','script'),true);assert.equal(versionedStaticAsset(origin+'/style.css?hash=abcd1234',origin,'GET','stylesheet'),true);for(const [url,method,type] of [[origin+'/app.js?token=secret','GET','script'],[origin+'/app.js?v=1','POST','script'],[origin+'/form?v=1','GET','document'],[origin+'/api.js?v=1','GET','xhr'],['https://cdn.other.com/app.js?v=1','GET','script'],['https://127.0.0.1/app.js?v=1','GET','script'],[origin+'/app.js?v=https%3A%2F%2Fother.com','GET','script'],[origin+'/app.js?v=1#fragment','GET','script']])assert.equal(versionedStaticAsset(url,origin,method,type),false)});
 
@@ -12,4 +12,12 @@ test('static drafts load only approved visual assets before any field mutation',
  assert.equal(allowRenderAsset(base),true);
  assert.equal(allowRenderAsset({...base,raw:origin+'/app.css?v=2'}),true);
  for(const x of [{visualAssetsFrozen:true},{type:'script',raw:cdn+'/app.js'},{type:'xhr'},{type:'document'},{method:'POST'},{approved:[origin]},{raw:cdn+'/app.css?token=secret'},{localView:true},{humanAuth:true}])assert.equal(allowRenderAsset({...base,...x}),false);
+});
+
+test('reviewed public job bootstrap permits bounded static assets only before edits',()=>{
+ const base={raw:origin+'/assets/app.js?build=20261129',origin,method:'GET',type:'script',pageURL:origin+'/jobs/tripleten/98.008/ai-automation-teaching-experts/5E.A6A-69.40C',draftMode:true,dynamicDraft:true,approved:[origin]};
+ assert.equal(reviewedDraftBootstrapAsset(base),true);assert.equal(allowRenderAsset(base),true);
+ assert.equal(allowRenderAsset({...base,raw:origin+'/assets/style.css?build=17',type:'stylesheet'}),true);
+ for(const override of [{visualAssetsFrozen:true},{stagedOffline:true},{handoff:true},{humanAuth:true},{localInteraction:true},{method:'POST'},{type:'document'},{type:'xhr'},{type:'fetch'},{pageURL:origin+'/account/'},{raw:origin+'/assets/app.js?token=secret'},{raw:origin+'/private/app.js?build=1'},{raw:origin+'/assets/app.js?build=https%3A%2F%2Fevil.net'},{raw:'https://evil.net/app.js?build=1'}])assert.equal(allowRenderAsset({...base,...override}),false);
+ assert.equal(allowRenderAsset({...base,raw:origin+'/app.js?v=2',visualAssetsFrozen:true}),false);
 });
