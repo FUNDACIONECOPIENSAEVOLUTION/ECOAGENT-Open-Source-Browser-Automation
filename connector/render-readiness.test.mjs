@@ -1,2 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {classifyRender} from './render-readiness.mjs';
 test('HTTP 200 is not proof of a rendered form',()=>{assert.equal(classifyRender({httpStatus:200,template:true,controls:0,blocked:30}).state,'unresolved_template');assert.equal(classifyRender({httpStatus:200,blocked:4,documentReady:'complete'}).state,'dependencies_blocked');assert.equal(classifyRender({httpStatus:200,controls:2}).state,'controls_visible');assert.equal(classifyRender({httpStatus:403,controls:2}).state,'http_unavailable');assert.equal(classifyRender({httpStatus:200,controls:2}).formReady,false)});
+
+import {observeRenderSafely} from './render-readiness.mjs';
+test('failed render observation has an explicit non-ready outcome and leaks no exception text',async()=>{const page={evaluate:async()=>{throw Error('synthetic private diagnostic')}};assert.deepEqual(await observeRenderSafely(page,200,()=>0,{}),{state:'diagnostic_unavailable',interactionStage:'unavailable',formReady:false,requiresReview:true});});
