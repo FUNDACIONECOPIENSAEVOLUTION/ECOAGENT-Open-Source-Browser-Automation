@@ -1,7 +1,7 @@
 import {fetchPublicRoute,fulfillPublicResponse,publicFetch} from './public-network.mjs';
 import {randomUUID} from 'node:crypto';
 import {classifyReadError} from './navigation-diagnostics.mjs';
-import {launchBrowser} from './browser-engine.mjs';
+import {launchBrowser,launchProfile} from './browser-engine.mjs';
 import {readURL,requestAllowed,pageOutcome,safeReadRedirect} from './desktop-policy.mjs';
 import {createResourceDiagnostics} from './resource-diagnostics.mjs';
 import {canDraft,validateDraft,findRef,StaleReferenceError} from './desktop-live-policy.mjs';
@@ -23,7 +23,7 @@ const dynamicHTML='<html><head><title>ECOAGENT dynamic fixture</title></head><bo
 export const maxTabs=80;
 export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=createSubmissionLedger(),approvalDeadline=()=>0,fetchRoute=fetchPublicRoute}={}){
  let session=null;
- async function close(){const s=session;session=null;if(s){clearTimeout(s.timer);try{await s.browser.close().catch(()=>{})}finally{onClose(s.id)}}return {closed:!!s}}
+ async function close(){const s=session;session=null;if(s){clearTimeout(s.timer);try{await s.browser.close().catch(()=>{})}finally{s.profileLease?.release();onClose(s.id)}}return {closed:!!s}}
  function arm(s){clearTimeout(s.timer);s.timer=setTimeout(()=>{if(session!==s)return;if(s.active||approvalDeadline(s.id)>Date.now())arm(s);else void close()},s.handoff?Math.max(ttl,900000):ttl);s.timer.unref()}
  function lookup(id){if(!session||session.id!==id)throw Error('Unknown live session');return session}
  async function authenticationRequired(s){
@@ -31,7 +31,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   for(const frame of s.page.frames())if(await frame.locator('input[type=password],input[autocomplete=one-time-code]').count())return true;
   return false;
  }
- function syncPublicOrigin(s){if(!s.demo&&!s.draftMode&&!s.authenticatedPreviewBlocked&&!s.humanAuth)s.origin=readURL(s.page.url()).origin}
+ function syncPublicOrigin(s){if(!s.demo&&(!s.draftMode||s.profile)&&!s.authenticatedPreviewBlocked&&!s.humanAuth)s.origin=readURL(s.page.url()).origin}
  async function assertSafePage(s){
   syncPublicOrigin(s);
   if(s.demo)return;
@@ -40,6 +40,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(await authenticationRequired(s))throw new StaleReferenceError('Authentication screen; manual access required');
  }
  async function inspect(s){
+  if(s.profile&&s.handoff)return {session:s.id,profile:s.profile,manualRequired:true,blocked:true,reason:'human_control_active',submitted:false,elements:[]};
   syncPublicOrigin(s);
   if(!s.demo){const u=readURL(s.page.url());if(u.origin!==s.origin)throw Error('Origin changed');}
   if(await authenticationRequired(s)){
@@ -65,12 +66,13 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   return {session:s.id,snapshot:s.snapshot,demo:s.demo,draftMode:s.draftMode,dynamicDraft:!!s.dynamicDraft,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),title:await s.page.title(),status:s.status,outcome:pageOutcome(s.status),resourceDiagnostics:s.resources.snapshot(),text:(await s.page.locator('body').innerText({timeout:5000})).slice(0,5000),elements:fields};
  }
  async function recordNavigation(s,r){s.status=r?.status()??null;s.statuses ||= new Map();s.statuses.set(s.page,s.status);return inspect(s)}
- async function navigate(s,url){
+ async function navigate(s,url,replace=false){
   const visited=new Set();let r;
   for(let hop=0;hop<5;hop++){
    const next=readURL(url).href;if(visited.has(next))throw Error('redirect_loop_or_limit');visited.add(next);
-   s.pendingRedirect=null;r=await s.page.goto(next,{waitUntil:'domcontentloaded',timeout:30000});
-   if(!s.pendingRedirect)return recordNavigation(s,r);
+   s.pendingRedirect=null;
+   if(hop>0||replace){[r]=await Promise.all([s.page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),s.page.evaluate(target=>window.location.replace(target),next)])}else r=await s.page.goto(next,{waitUntil:'domcontentloaded',timeout:30000});
+   if(!s.pendingRedirect)return s.profile&&s.handoff?{session:s.id,profile:s.profile,manualRequired:true,visible:true,submitted:false}:recordNavigation(s,r);
    url=s.pendingRedirect;if(!s.draftMode)s.origin=readURL(url).origin;
   }
   throw Error('redirect_loop_or_limit');
@@ -112,16 +114,34 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   const u=readURL(r.external);if(u.origin===s.origin)throw new StaleReferenceError('Not external');
   return u.href;
  }),
- async open(url,demo=false,draftMode=false,dynamicDemo=false,dynamicDraft=false){
+ async open(url,demo=false,draftMode=false,dynamicDemo=false,dynamicDraft=false,profileLease=null){
   if(session)throw Error('Close current live session first');const u=readURL(demo?fixture:url);
   // Import lazily: health and invalid-input tests work without browser installation.
   const {chromium}=await import('playwright');
-  const browser=await launchBrowser(chromium,{headless:!visible,chromiumSandbox:true,timeout:15000,env:Object.fromEntries(Object.entries(process.env).filter(([k])=>!/(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)/i.test(k)))},{fixture:demo});
-  const s={id:randomUUID(),browser,origin:u.origin,demo,draftMode,dynamicDemo:demo&&dynamicDemo,dynamicDraft:!demo&&draftMode&&dynamicDraft,tabs:[],refs:new Map(),active:true,resources:createResourceDiagnostics()};session=s;
+  if(profileLease)visible=true;
+  const launchOptions={headless:!visible,chromiumSandbox:true,timeout:15000,env:Object.fromEntries(Object.entries(process.env).filter(([k])=>!/(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)/i.test(k)))};
+  const persistent=profileLease?await launchProfile(chromium,profileLease.directory,{...launchOptions,engine:profileLease.engine}):null;
+  const browser=persistent?{close:()=>persistent.close()}:await launchBrowser(chromium,launchOptions,{fixture:demo});
+  const s={id:randomUUID(),browser,origin:u.origin,demo,draftMode,dynamicDemo:demo&&dynamicDemo,dynamicDraft:!demo&&draftMode&&dynamicDraft,tabs:[],refs:new Map(),active:true,resources:createResourceDiagnostics(),profileLease,profile:profileLease?{name:profileLease.name,engine:profileLease.engine}:null,handoff:!!profileLease,authenticatedPreviewBlocked:!!profileLease};session=s;
   try{
-   const c=await browser.newContext({acceptDownloads:demo,serviceWorkers:'block',javaScriptEnabled:s.dynamicDemo||s.dynamicDraft||(!demo&&!draftMode)});
+   const c=persistent||await browser.newContext({acceptDownloads:demo,serviceWorkers:'block',javaScriptEnabled:s.dynamicDemo||s.dynamicDraft||(!demo&&!draftMode)});
    await c.route('**/*',async r=>{
     const req=r.request();
+    if(s.profile&&s.handoff){
+     try{
+      const res=await fetchRoute(r,{timeout:15000,allowedMethods:['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS']});
+      if(res.status()>=300&&res.status()<400&&res.status()!==304){
+       const main=req.isNavigationRequest()&&req.frame()===s.page.mainFrame();
+       const next=main&&(!['307','308'].includes(String(res.status()))||['GET','HEAD'].includes(req.method()))?readURL(new URL(res.headers().location,req.url()).href).href:null;
+       if(next)s.pendingRedirect=next;
+       await r.fulfill({status:409,contentType:'text/plain',headers:res.headers()['set-cookie']?{'set-cookie':res.headers()['set-cookie']}:undefined,body:next?'Continuing sign-in in the visible browser':'Redirect requires manual navigation; request was not repeated'});
+       if(next&&!s.active&&!s.manualNavigating){s.manualNavigating=true;void navigate(s,next,true).catch(()=>{}).finally(()=>{s.manualNavigating=false})}
+       return;
+      }
+      if(req.isNavigationRequest()&&req.frame()===s.page.mainFrame()){s.status=res.status();s.statuses||=new Map();s.statuses.set(s.page,s.status)}
+      return await fulfillPublicResponse(r,res);
+     }catch{await r.abort().catch(()=>{});return}
+    }
     if(s.humanAuth&&Date.now()<s.humanAuth.expires&&s.humanAuth.permit.consume({url:req.url(),method:req.method(),main:req.isNavigationRequest()&&req.frame()===s.page.mainFrame()})){
      try{
       const res=await fetchRoute(r,{timeout:15000});
@@ -141,17 +161,18 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
      try{const res=await fetchRoute(r,{timeout:15000});try{s.postStatus=res.status();if(res.status()>=300&&res.status()<400)return r.fulfill({status:409,contentType:'text/plain',body:'Submission response redirect requires manual review'});return await fulfillPublicResponse(r,res)}finally{await res.dispose()}}catch{await r.abort().catch(()=>{});return}
     }
     if(demo){if(r.request().url()===fixtureDownload&&r.request().method()==='GET')return r.fulfill({status:200,headers:{'content-type':'text/plain','content-disposition':'attachment; filename="ecoagent-demo.txt"'},body:sampleDocument});if([fixture,fixtureNext].includes(r.request().url())&&r.request().method()==='GET')return r.fulfill({status:200,contentType:'text/html',body:r.request().url()===fixture?(s.dynamicDemo?dynamicHTML:html):'<html><title>Second page</title><body>Offline navigation successful</body></html>'});return r.abort()}
-    const publicResources=!s.draftMode&&!s.authenticatedPreviewBlocked&&!s.humanAuth;
+    const publicResources=(!s.draftMode||s.profile)&&!s.authenticatedPreviewBlocked&&!s.humanAuth;
     if(!requestAllowed(req.url(),s.origin,req.method(),{publicResources})){s.resources.record('policy_block',req.resourceType());return r.abort()}
     if(s.draftMode){try{readURL(req.url())}catch{s.resources.record('draft_url_block',req.resourceType());return r.abort()}}
     try{const res=await fetchRoute(r,{timeout:15000});try{if(res.status()>=300&&res.status()<400&&res.status()!==304){const next=safeReadRedirect(res.headers().location,req.url(),s.origin,res.status(),req.method(),publicResources);if(!next){s.resources.record('redirect_block',req.resourceType());return await r.fulfill({status:403,contentType:'text/plain',body:'Read redirect blocked by origin or URL policy'})}if(req.isNavigationRequest()&&req.frame()===s.page.mainFrame())s.pendingRedirect=next;else s.resources.record('redirect_block',req.resourceType());return await r.fulfill({status:409,contentType:'text/plain',headers:res.headers()['set-cookie']?{'set-cookie':res.headers()['set-cookie']}:undefined,body:'Redirect intercepted for checked navigation'})}return await fulfillPublicResponse(r,res)}finally{await res.dispose()}}catch(error){s.resources.record('upstream_error',req.resourceType());if(req.isNavigationRequest()){const diagnostic=classifyReadError(error);await r.fulfill({status:diagnostic==='upstream_timeout'?504:502,contentType:'text/plain',body:'ECOAGENT read diagnostic: '+diagnostic}).catch(()=>r.abort().catch(()=>{}))}else await r.abort().catch(()=>{})}
    });
    await c.routeWebSocket('**/*',ws=>ws.close());
-   s.context=c;s.page=await c.newPage();s.tabs.push(s.page);c.on('page',p=>{if(!s.creating&&!s.tabs.includes(p))void p.close().catch(()=>{})});return await navigate(s,u.href);
+   c.once('close',()=>{if(session===s)void close()});s.context=c;s.page=persistent?(c.pages()[0]||await c.newPage()):await c.newPage();s.tabs.push(s.page);for(const p of c.pages())if(p!==s.page)await p.close();c.on('page',p=>{if(!s.creating&&!s.tabs.includes(p)){if(s.profile&&s.handoff){s.tabs.push(p);s.page=p}else void p.close().catch(()=>{})}});return await navigate(s,u.href);
   }catch(e){await close();throw e}finally{s.active=false;if(session===s)arm(s)}
  },
  humanTake:(id,renew=false)=>run(id,async s=>{
   if(!visible)throw new StaleReferenceError('Visible browser required');
+  if(s.profile){s.handoff=true;s.authenticatedPreviewBlocked=true;for(const r of s.refs.values())await r.handle.dispose().catch(()=>{});s.refs.clear();s.snapshot=randomUUID();await s.page.bringToFront();return {humanReady:true,profile:s.profile}}
   const needsAuth=!s.demo&&await authenticationRequired(s);
   if(renew&&(!needsAuth||!s.handoff||!canRenewAuthPermit(s.humanAuth)))throw new StaleReferenceError('Authentication renewal unavailable');
   if(needsAuth){
@@ -164,11 +185,13 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   s.handoff=true;await s.page.bringToFront();return {humanReady:true,authenticationPermit:!!s.humanAuth};
  }),
  humanRelease:(id)=>run(id,async s=>{
+  if(s.manualNavigating)return {blocked:true,reason:'navigation_in_progress'};
   if(await authenticationRequired(s))return {blocked:true,reason:'authentication_required'};
-  s.humanAuth=null;
-  const state=await inspect(s);s.handoff=false;return state;
+  s.humanAuth=null;s.handoff=false;
+  if(s.profile){s.authenticatedPreviewBlocked=false;s.origin=readURL(s.page.url()).origin}
+  return inspect(s);
  }),
- current:()=>session?{session:session.id,tab:session.tabs.indexOf(session.page)+1,demo:session.demo,draftMode:session.draftMode,handoff:!!session.handoff,visible,publicOrigin:session.demo?'':session.handoff||session.authenticatedPreviewBlocked?'':(()=>{try{return new URL(session.page.url()).origin}catch{return ''}})()}:null,
+ current:()=>session?{session:session.id,profile:session.profile,tab:session.tabs.indexOf(session.page)+1,demo:session.demo,draftMode:session.draftMode,handoff:!!session.handoff,visible,publicOrigin:session.demo?'':session.handoff||session.authenticatedPreviewBlocked?'':(()=>{try{return new URL(session.page.url()).origin}catch{return ''}})()}:null,
  inspect:id=>run(id,inspect),
  locate:(id,query)=>run(id,async s=>{
   await assertSafePage(s);
@@ -238,7 +261,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   const blocked=await navigationGuard(s,discard);if(blocked)return blocked;
   if(!['back','forward'].includes(direction))throw Error('Invalid history direction');
   s.pendingRedirect=null;const r=await (direction==='back'?s.page.goBack({waitUntil:'domcontentloaded',timeout:20000}):s.page.goForward({waitUntil:'domcontentloaded',timeout:20000}));
-  if(s.pendingRedirect)return {...await navigate(s,s.pendingRedirect),history:direction,navigationConfirmed:true,submitted:false};
+  if(s.pendingRedirect)return {...await navigate(s,s.pendingRedirect,true),history:direction,navigationConfirmed:true,submitted:false};
   syncPublicOrigin(s);const u=readURL(s.page.url());if(u.origin!==s.origin)throw Error('Origin changed');
   if(!r)return {...await inspect(s),history:direction,navigationConfirmed:false,submitted:false};
   return {...await recordNavigation(s,r),history:direction,navigationConfirmed:true,submitted:false};

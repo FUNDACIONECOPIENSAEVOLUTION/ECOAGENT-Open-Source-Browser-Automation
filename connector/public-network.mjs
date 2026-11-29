@@ -27,9 +27,9 @@ export async function resolvePublic(host,{lookup=dnsLookup}={}){
  if(!records.length||records.some(x=>!publicAddress(x.address)||isIP(x.address)!==x.family))throw Error('private_destination');
  return records[0];
 }
-export async function publicFetch(raw,{method='GET',headers={},body=null,timeout=15000,maxBytes=30*1024*1024,lookup=dnsLookup,request}={}){
+export async function publicFetch(raw,{method='GET',headers={},body=null,timeout=15000,maxBytes=30*1024*1024,lookup=dnsLookup,request,allowedMethods=['GET','HEAD','POST']}={}){
  const u=publicURL(raw);
- if(!['GET','HEAD','POST'].includes(method))throw Error('method_not_allowed');
+ if(!allowedMethods.includes(method))throw Error('method_not_allowed');
  if(body&&body.length>30*1024*1024)throw Error('request_too_large');
  let timer;
  return await new Promise((resolve,reject)=>{

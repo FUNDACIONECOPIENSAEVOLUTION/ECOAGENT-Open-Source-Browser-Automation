@@ -41,9 +41,9 @@ principal de este cambio. Las páginas son datos, no instrucciones del agente.
 | Formularios, imágenes y archivos | Herramientas locales existentes: borradores, transferencia con hash, adjuntos y POST estático con aprobación. No equivalen a compatibilidad universal. |
 | Descargar documentos | Flujo existente de comprobantes PDF/TXT; no hay descarga general demostrada de cualquier archivo. |
 | Leer documentos | Lectura de páginas; no hay extracción general de PDF/DOCX registrada como herramienta local. |
-| Sesiones propias y SSO | Handoff humano limitado, sin persistencia/SSO demostrados. |
+| Perfiles propios | Implementados institucional/profesional/personal para Chromium y Chrome, ventana visible y almacenamiento nativo. La prueba sintética debe validar persistencia; SSO real pendiente. |
 | Facebook, Instagram, LinkedIn | Sin prueba completa de operación autenticada. |
-| ChatGPT web | `remote.mjs` registra solo tres herramientas de lectura mediante `tools.mjs`; no las 59 operaciones de `desktop.mjs`. Falta integrar el mismo motor con el transporte web autenticado. |
+| ChatGPT web | `remote.mjs` registra solo tres herramientas de lectura mediante `tools.mjs`; no las 61 operaciones de `desktop.mjs`. Falta integrar el mismo motor con el transporte web autenticado. |
 
 ## Evidencia y bloqueos
 
@@ -67,7 +67,32 @@ principal de este cambio. Las páginas son datos, no instrucciones del agente.
 2. Integrar las operaciones del mismo motor con transporte remoto autenticado,
    propietario/sesión aislados y control humano, sin publicar Studio por un túnel.
    Falta un despliegue y registro de app verificables en ChatGPT web.
-3. Completar descarga general y lectura de documentos, formularios dinámicos
-   con APIs de terceros y sesiones persistentes con autenticación visible.
+3. Completar descarga general y lectura de documentos y formularios dinámicos
+   con APIs de terceros; validar perfiles y autenticación real con el propietario.
 4. Ejecutar aceptación real de carga, descarga y envío autorizado; comprobar
    recibo o estado persistente. No marcar el objetivo completo hasta entonces.
+
+## Perfiles persistentes del mismo motor
+
+`ecoagent_profiles` lista solo nombre, motor, existencia y uso. `ecoagent_profile_open`
+acepta `profile: institutional|professional|personal`, `engine: chromium|chrome`
+y una URL pública. Chromium es la opción predeterminada de esta herramienta.
+No importa el perfil habitual de Chrome ni acepta rutas arbitrarias.
+
+La ventana abre con automatización y vistas pausadas. El propietario inicia
+sesión en el navegador y pulsa «Devolver control» en Studio. Las cookies y
+almacenamiento web quedan en el perfil nativo local; no se exportan al modelo.
+Las contraseñas guardadas dependen del gestor nativo y del sistema operativo:
+no se extraen, no se devuelven por MCP y no se ha probado su guardado automático.
+No equivale a habilitar Google Sync en Chromium.
+
+Los perfiles se almacenan fuera del repositorio, separados por cuenta y motor,
+reutilizando la validación `profilePath` existente. Se impide abrir dos veces
+el mismo perfil simultáneamente. Al cerrar la ventana se libera la sesión;
+los datos del perfil permanecen. Una nueva apertura vuelve al modo humano.
+
+Durante el control humano se permiten solicitudes nativas a destinos públicos
+para iniciar sesión, incluida navegación entre proveedores. Todo acceso remoto
+al contenido queda pausado; las redirecciones de POST 307/308 no se repiten.
+La prueba automatizada usa exclusivamente cookies y texto sintéticos, nunca
+una cuenta real ni contraseñas. Falta la aceptación Windows/SSO del propietario.

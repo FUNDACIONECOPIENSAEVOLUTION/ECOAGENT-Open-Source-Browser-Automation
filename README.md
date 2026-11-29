@@ -2,7 +2,7 @@
 
 ## Compatibilidad real con ChatGPT web
 
-El conector local `connector/desktop.mjs` ofrece 59 herramientas mediante **stdio**, para un cliente local compatible. El servidor remoto `connector/remote.mjs` expone **tres herramientas de lectura pública**, no las operaciones locales de formularios, archivos o cuentas. Que el conector local responda no demuestra que esas funciones estén disponibles en ChatGPT web.
+El conector local `connector/desktop.mjs` ofrece 61 herramientas mediante **stdio**, para un cliente local compatible. El servidor remoto `connector/remote.mjs` expone **tres herramientas de lectura pública**, no las operaciones locales de formularios, archivos o cuentas. Que el conector local responda no demuestra que esas funciones estén disponibles en ChatGPT web.
 
 Consulte la [verificación de capacidades y bloqueos](docs/WEB-READINESS.md) y el [estado para continuar el desarrollo](docs/HANDOFF.md). Todavía no existe una validación completa de postulación, edición de LinkedIn o publicación en Facebook/Instagram desde ChatGPT web con ECOAGENT.
 
@@ -10,7 +10,7 @@ Consulte la [verificación de capacidades y bloqueos](docs/WEB-READINESS.md) y e
 - Rama main, código ECOAGENT **v0.67.0**; la comprobación del conector MCP local devolvió `ok: true`, `mode: local-stdio`, `version: 0.67.0`.
 - Chrome instalado es el motor principal y Chromium el alternativo. La confirmación del conector **no confirma** la instalación de la extensión, el emparejamiento de Chrome Direct ni una postulación real.
 - La extensión **ECOAGENT Direct v0.7.7** (`extension/`) es complementaria al motor independiente. Su conexión y cada acción deben verificarse por separado.
-- El conector local declara **59 herramientas MCP**. La lista mostrada en el cliente puede estar desactualizada hasta reconectar el plugin.
+- El conector local declara **61 herramientas MCP**. La lista mostrada en el cliente puede estar desactualizada hasta reconectar el plugin.
 - **Paso pendiente:** comprobar carga de la extensión en Chrome, inspección local, emparejamiento y ciclo completo de cola MCP. No hay comprobante de postulación real atribuido a este flujo.
 
 **Continuación:** [instalar/verificar Chrome Direct](docs/CHROME.md), [diagnóstico seguro del sistema](scripts/diagnose-ecoagent.ps1) y [diagnóstico de la extensión](scripts/check-chrome-direct.mjs).

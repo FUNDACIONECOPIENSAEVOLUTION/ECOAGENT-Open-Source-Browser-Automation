@@ -4,6 +4,7 @@ import {z} from 'zod';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
+import {createProfileStore} from './profile-store.mjs';
 import {browserEngineName} from './browser-engine.mjs';
 import {origins,readURL,domainCatalog,enableDomain,destinationStatus} from './desktop-policy.mjs';
 import {discover,validateDiscovery} from './desktop-discovery.mjs';
@@ -14,6 +15,7 @@ import {createSubmissionLedger} from './submission-ledger.mjs';
 import {operationDiagnostic} from './operation-diagnostics.mjs';
 import {createPageQueue} from './page-queue.mjs';
 const pageQueue=createPageQueue();
+const profiles=createProfileStore();
 import {createDirectDevices} from './direct-devices.mjs';
 import {createDirectProtectedStore} from './direct-protected-store.mjs';
 import {createDirectEnrollment} from './direct-enrollment.mjs';
@@ -77,6 +79,12 @@ server.tool('ecoagent_reveal','Scroll an inspected element into view and refresh
 server.tool('ecoagent_click_link','Activate an inspected approved navigation link; external public research opens a separate anonymous session. No arbitrary JavaScript button or submission.',liveRef,{readOnlyHint:true,openWorldHint:true},async({session,snapshot,element})=>exclusive('ecoagent_click_link',()=>live.clickLink(session,snapshot,element)));
 server.tool('ecoagent_live_draft','Fill or select a non-sensitive field in offline demo or explicit static draft mode. No submission or upload.',{...liveRef,value:z.string().max(2000)},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,snapshot,element,value})=>exclusive('ecoagent_live_draft',()=>live.fill(session,snapshot,element,value)));
 server.tool('ecoagent_live_close','Close the temporary live browser.',{session:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session})=>exclusive('ecoagent_live_close',()=>live.close(session)));
+server.tool('ecoagent_profiles','List ECOAGENT-owned institutional, professional and personal profile metadata. No credentials, cookies, passwords or local paths.',{},{readOnlyHint:true,openWorldHint:false},async()=>result({profiles:profiles.list()}));
+server.tool('ecoagent_profile_open','Open a dedicated persistent Chromium or Chrome profile in a visible window and pause automation for human sign-in. Existing browser profiles are never imported. Resume only from local Studio.',{profile:z.enum(['institutional','professional','personal']),engine:z.enum(['chromium','chrome']).default('chromium'),url:z.string().url().max(2048)},{readOnlyHint:false,destructiveHint:false,openWorldHint:true},async({profile,engine,url})=>exclusive('ecoagent_profile_open',async()=>{
+ readURL(url);await ensureLocalUI();
+ const lease=profiles.acquire(profile,engine);
+ try{const state=await live.open(url,false,true,false,true,lease);control.request(state.session);control.take();return {...state,control:'human',instruction:'Sign in directly in the visible browser. Use Return control in local Studio when ready; credentials are not sent to ChatGPT.'}}catch(e){lease.release();throw e}
+}));
 server.tool('ecoagent_browser_sessions','List independent temporary browser sessions without exposing field values or credentials.',{},{readOnlyHint:true,openWorldHint:false},async()=>exclusive('ecoagent_browser_sessions',async()=>live.list()));
 server.tool('ecoagent_browser_select','Select an existing independent browser session and refresh its current page references.',{session:sessionId},{readOnlyHint:true,openWorldHint:false},async({session})=>exclusive('ecoagent_browser_select',()=>live.inspect(session)));
 server.tool('ecoagent_live_review','Review required-field completion in demo or static draft mode. Returns validation flags, never field values. No submission.',{session:sessionId},{readOnlyHint:true,openWorldHint:false},async({session})=>exclusive('ecoagent_live_review',()=>live.review(session)));
@@ -222,7 +230,7 @@ const manual={
  }
 };
 server.tool('ecoagent_request_manual','Request human takeover of current demo/static draft browser. Only local UI can accept and release.',{session:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session})=>exclusive('ecoagent_request_manual',async()=>{
- await ensureLocalUI();const s=await live.inspect(session);if(!(s.demo||s.draftMode||s.manualRequired))throw Error('Draft or authentication handoff required');return control.request(session);
+ await ensureLocalUI();const s=await live.inspect(session);if(!(s.demo||s.draftMode||s.manualRequired||s.profile))throw Error('Draft or authentication handoff required');return control.request(session);
 }));
 server.tool('ecoagent_control_status','Read current AI/human control mode.',{},{readOnlyHint:true,openWorldHint:false},async()=>result({...control.status(),browser:live.current()}));
 server.tool('ecoagent_direct_inspect','Queue a read-only inspection of one HTTPS origin in the locally authorized Chrome tab. Local extension operator must approve and explicitly share metadata. No credentials or mutations.',{origin:z.string().url().max(512)},{readOnlyHint:false,openWorldHint:false},async({origin})=>exclusive('ecoagent_direct_inspect',async()=>{await ensureLocalUI();return direct.enqueue(origin)}));
