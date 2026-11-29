@@ -3,3 +3,5 @@ test('HTTP 200 is not proof of a rendered form',()=>{assert.equal(classifyRender
 
 import {observeRenderSafely} from './render-readiness.mjs';
 test('failed render observation has an explicit non-ready outcome and leaks no exception text',async()=>{const page={evaluate:async()=>{throw Error('synthetic private diagnostic')}};assert.deepEqual(await observeRenderSafely(page,200,()=>0,{}),{state:'diagnostic_unavailable',interactionStage:'unavailable',formReady:false,requiresReview:true});});
+
+test('stylesheet objects do not establish visual fidelity when requests were blocked',()=>{const base={httpStatus:200,controls:1,stylesheets:{declared:4,loaded:4}};assert.equal(classifyRender({...base,blockedStyleRequests:4}).visualStatus,'stylesheet_requests_blocked');assert.equal(classifyRender(base).visualStatus,'visual_review_required');assert.equal(classifyRender({...base,stylesheets:{declared:4,loaded:2}}).visualStatus,'stylesheet_objects_missing');});
