@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {isIP} from 'node:net';
 import {publicURL,resolvePublic} from './public-network.mjs';
 export const maxLocalSites=40;
@@ -18,3 +19,18 @@ export function createLocalWorkSites({verify=resolvePublic,limit=maxLocalSites}=
 }
 
 export const localWorkSites=createLocalWorkSites();
+
+export function createViewRequests({registry,clock=Date.now,ttl=900000}){
+ let pending=null;
+ const status=()=>{if(pending?.state==='pending'&&clock()>=pending.expires)pending.state='expired';return pending?{...pending}:null};
+ return {status,request({origin,description}){
+  if(typeof description!=='string'||!description.trim()||description.length>300||localWorkOrigin(origin)!==origin)throw Error('Invalid view request');
+  if(['pending','processing'].includes(status()?.state))throw Error('View request already pending');
+  pending={id:randomUUID(),origin,description,state:'pending',expires:clock()+ttl};return status();
+ },async decide(id,allow){
+  if(status()?.state!=='pending'||pending.id!==id||typeof allow!=='boolean')throw Error('Invalid view decision');
+  const r=pending;r.state='processing';
+  try{if(allow){await registry.add(r.origin);registry.enable(r.origin)}r.state=allow?'approved':'denied';return status()}
+  catch(e){r.state='failed';throw e}
+ }};
+}
