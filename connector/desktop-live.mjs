@@ -1,3 +1,4 @@
+import {fetchPublicRoute,fulfillPublicResponse,publicFetch} from './public-network.mjs';
 import {randomUUID} from 'node:crypto';
 import {classifyReadError} from './navigation-diagnostics.mjs';
 import {launchBrowser} from './browser-engine.mjs';
@@ -60,7 +61,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   }finally{for(const h of nodes)if(![...s.refs.values()].some(r=>r.handle===h))await h.dispose().catch(()=>{})}
   return {session:s.id,snapshot:s.snapshot,demo:s.demo,draftMode:s.draftMode,dynamicDraft:!!s.dynamicDraft,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),title:await s.page.title(),status:s.status,outcome:pageOutcome(s.status),resourceDiagnostics:s.resources.snapshot(),text:(await s.page.locator('body').innerText({timeout:5000})).slice(0,5000),elements:fields};
  }
- async function recordNavigation(s,r){s.status=r?.status()??null;s.statuses ||= new Map();s.statuses.set(s.page,s.status);return inspect(s)}
+ async function recordNavigation(s,r){if(!s.demo&&!s.draftMode&&!s.authenticatedPreviewBlocked&&!s.humanAuth)s.origin=readURL(s.page.url()).origin;s.status=r?.status()??null;s.statuses ||= new Map();s.statuses.set(s.page,s.status);return inspect(s)}
  async function navigate(s,url){const r=await s.page.goto(url,{waitUntil:'domcontentloaded',timeout:30000});return recordNavigation(s,r)}
  async function navigationGuard(s,discard){
   if(!(s.demo||s.draftMode))return null;
@@ -111,27 +112,28 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     const req=r.request();
     if(s.humanAuth&&Date.now()<s.humanAuth.expires&&s.humanAuth.permit.consume({url:req.url(),method:req.method(),main:req.isNavigationRequest()&&req.frame()===s.page.mainFrame()})){
      try{
-      const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});
+      const res=await fetchPublicRoute(r,{timeout:15000});
       try{
        const status=res.status();
        if(status>=300&&status<400){
         const next=safeAuthRedirect(res.headers().location,req.url(),status);
         if(!next)return await r.fulfill({status:409,contentType:'text/plain',body:'Authentication redirect requires manual review'});
-        return await r.fulfill({response:res});
+        return await fulfillPublicResponse(r,res);
        }
-       return await r.fulfill({response:res});
+       return await fulfillPublicResponse(r,res);
       }finally{await res.dispose()}
      }catch{await r.abort().catch(()=>{});return}
     }
     if(s.localInteraction&&!demo){s.localInteraction.blocked++;return r.abort()}
     if(s.postPermit?.consume({url:req.url(),method:req.method(),main:req.isNavigationRequest()&&req.frame()===s.page.mainFrame()})){
      if(demo){s.postStatus=200;return r.fulfill({status:200,contentType:'text/html',body:'<html><title>Synthetic receipt</title><body>OFFLINE TEST ONLY <a href="'+fixtureDownload+'">Download synthetic receipt</a></body></html>'})}
-     try{const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});try{s.postStatus=res.status();if(res.status()>=300&&res.status()<400)return r.fulfill({status:409,contentType:'text/plain',body:'Submission response redirect requires manual review'});return await r.fulfill({response:res})}finally{await res.dispose()}}catch{await r.abort().catch(()=>{});return}
+     try{const res=await fetchPublicRoute(r,{timeout:15000});try{s.postStatus=res.status();if(res.status()>=300&&res.status()<400)return r.fulfill({status:409,contentType:'text/plain',body:'Submission response redirect requires manual review'});return await fulfillPublicResponse(r,res)}finally{await res.dispose()}}catch{await r.abort().catch(()=>{});return}
     }
     if(demo){if(r.request().url()===fixtureDownload&&r.request().method()==='GET')return r.fulfill({status:200,headers:{'content-type':'text/plain','content-disposition':'attachment; filename="ecoagent-demo.txt"'},body:sampleDocument});if([fixture,fixtureNext].includes(r.request().url())&&r.request().method()==='GET')return r.fulfill({status:200,contentType:'text/html',body:r.request().url()===fixture?(s.dynamicDemo?dynamicHTML:html):'<html><title>Second page</title><body>Offline navigation successful</body></html>'});return r.abort()}
-    if(!requestAllowed(req.url(),s.origin,req.method())){s.resources.record('policy_block',req.resourceType());return r.abort()}
+    const publicResources=!s.draftMode&&!s.authenticatedPreviewBlocked&&!s.humanAuth;
+    if(!requestAllowed(req.url(),s.origin,req.method(),{publicResources})){s.resources.record('policy_block',req.resourceType());return r.abort()}
     if(s.draftMode){try{readURL(req.url())}catch{s.resources.record('draft_url_block',req.resourceType());return r.abort()}}
-    try{const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});try{if(res.status()>=300&&res.status()<400&&res.status()!==304){const next=safeReadRedirect(res.headers().location,req.url(),s.origin,res.status(),req.method());if(!next){s.resources.record('redirect_block',req.resourceType());return await r.fulfill({status:403,contentType:'text/plain',body:'Read redirect blocked by origin or URL policy'})}let hops=0;for(let prev=req.redirectedFrom();prev;prev=prev.redirectedFrom())hops++;if(hops>=4)return await r.fulfill({status:508,contentType:'text/plain',body:'Read redirect limit reached'});return await r.fulfill({response:res,headers:{...res.headers(),location:next}})}return await r.fulfill({response:res})}finally{await res.dispose()}}catch(error){s.resources.record('upstream_error',req.resourceType());if(req.isNavigationRequest()){const diagnostic=classifyReadError(error);await r.fulfill({status:diagnostic==='upstream_timeout'?504:502,contentType:'text/plain',body:'ECOAGENT read diagnostic: '+diagnostic}).catch(()=>r.abort().catch(()=>{}))}else await r.abort().catch(()=>{})}
+    try{const res=await fetchPublicRoute(r,{timeout:15000});try{if(res.status()>=300&&res.status()<400&&res.status()!==304){const next=safeReadRedirect(res.headers().location,req.url(),s.origin,res.status(),req.method(),publicResources);if(!next){s.resources.record('redirect_block',req.resourceType());return await r.fulfill({status:403,contentType:'text/plain',body:'Read redirect blocked by origin or URL policy'})}let hops=0;for(let prev=req.redirectedFrom();prev;prev=prev.redirectedFrom())hops++;if(hops>=4)return await r.fulfill({status:508,contentType:'text/plain',body:'Read redirect limit reached'});if(publicResources&&req.isNavigationRequest()&&req.frame()===s.page.mainFrame())s.origin=new URL(next).origin;return await fulfillPublicResponse(r,res,{headers:{...res.headers(),location:next}})}return await fulfillPublicResponse(r,res)}finally{await res.dispose()}}catch(error){s.resources.record('upstream_error',req.resourceType());if(req.isNavigationRequest()){const diagnostic=classifyReadError(error);await r.fulfill({status:diagnostic==='upstream_timeout'?504:502,contentType:'text/plain',body:'ECOAGENT read diagnostic: '+diagnostic}).catch(()=>r.abort().catch(()=>{}))}else await r.abort().catch(()=>{})}
    });
    await c.routeWebSocket('**/*',ws=>ws.close());
    s.context=c;s.page=await c.newPage();s.tabs.push(s.page);c.on('page',p=>{if(!s.creating&&!s.tabs.includes(p))void p.close().catch(()=>{})});return await navigate(s,u.href);
@@ -362,7 +364,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   const u=readURL(href);
   if(u.origin!==s.origin||s.demo&&u.href!==fixtureDownload)throw new StaleReferenceError('Receipt origin not approved');
   if(s.demo)return storeReceipt({entry,url:u.href,bytes:sampleDocument,mime:'text/plain',demo:true});
-  const response=await s.context.request.get(u.href,{maxRedirects:0,maxRetries:0,timeout:10000});
+  const response=await publicFetch(u.href,{timeout:10000,maxBytes:10*1024*1024,headers:{cookie:(await s.context.cookies(u.href)).map(c=>c.name+'='+c.value).join('; ')}});
   try{
    if(response.status()!==200)throw new StaleReferenceError('Receipt unavailable');
    const headers=response.headers(),length=Number(headers['content-length']);
