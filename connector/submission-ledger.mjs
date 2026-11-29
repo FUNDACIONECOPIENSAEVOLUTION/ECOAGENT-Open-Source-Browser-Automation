@@ -19,8 +19,10 @@ export function createSubmissionLedger({limit=100,clock=Date.now,directory=null}
  const recordKeys=new Map();
  return {
  reserve(plan){
-  const key=createHash('sha256').update(JSON.stringify([plan.demo,plan.action,plan.digest])).digest('hex');
-  if(keys.has(key)||(directory&&existsSync(join(directory,key+'.json'))))throw Error('Duplicate or uncertain submission; review before retry');
+  const fingerprint=plan.dedupeDigest??plan.digest;
+  const key=createHash('sha256').update(JSON.stringify([plan.demo,plan.action,fingerprint])).digest('hex');
+  const exactKey=createHash('sha256').update(JSON.stringify([plan.demo,plan.action,plan.digest])).digest('hex');
+  if([key,exactKey].some(k=>keys.has(k)||(directory&&existsSync(join(directory,k+'.json')))))throw Error('Duplicate or uncertain submission; review before retry');
   if(records.size>=limit)throw Error('Submission ledger full; manual review required');
   const entry={id:randomUUID(),endpoint:plan.action,demo:plan.demo,createdAt:new Date(clock()).toISOString(),attempted:false,httpStatus:null,confirmed:false,submitted:false,requiresReceiptReview:true,state:'reserved'};
   if(!entry.demo)persistReservation(key,entry);
