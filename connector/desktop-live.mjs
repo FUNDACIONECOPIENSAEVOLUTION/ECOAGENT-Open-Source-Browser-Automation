@@ -1,3 +1,4 @@
+import {validateFileSelection} from './form-attachment-policy.mjs';
 import {observeRender} from './render-readiness.mjs';
 import {versionedStaticAsset} from './dynamic-asset-policy.mjs';
 import {publicFetch,fulfillPublicResponse} from './public-network.mjs';
@@ -61,16 +62,17 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     if(!attachment&&sensitiveField(info))continue;
     const id=randomUUID();let href=null,external=null;if(info.href)try{const u=readURL(info.href);if(u.origin===s.origin&&(!s.demo||u.href===fixtureNext||u.href===fixture))href=u.href;else if(!s.demo&&!s.draftMode&&s.status===200)external=u.href}catch{}
     const draft=(s.demo||s.draftMode)&&canDraft(info)&&s.status===200;
+    const dynamicControl=(s.dynamicDraft||s.dynamicDemo)&&s.status===200&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>!e.hasAttribute('formaction')&&!e.hasAttribute('formmethod')&&!e.hasAttribute('formtarget')&&!!(e.getAttribute('aria-label')||e.innerText||'').trim());
     const toggle=(s.demo||s.draftMode)&&s.status===200&&info.tag==='input'&&['checkbox','radio'].includes(info.type)&&!info.disabled&&!info.readOnly;
     const visual=await handle.evaluate(e=>{
      const r=e.getBoundingClientRect(),left=Math.max(0,r.left),top=Math.max(0,r.top),right=Math.min(innerWidth,r.right),bottom=Math.min(innerHeight,r.bottom);
      if(![left,top,right,bottom].every(Number.isFinite)||right<=left||bottom<=top)return null;
      return {x:Math.floor(left),y:Math.floor(top),width:Math.ceil(right)-Math.floor(left),height:Math.ceil(bottom)-Math.floor(top)};
     }).catch(()=>null);
-    s.refs.set(id,{handle,info,href,external});fields.push({id,visualIndex:fields.length+1,viewportBounds:visual,tag:info.tag,type:info.type,label:String(info.label).replace(/\s+/g,' ').trim().slice(0,160),required:info.required,draft,toggle,attachment,follow:!!href||!!external,...(external?{externalOrigin:new URL(external).origin}:{}),inViewport:visual!==null,click:!!(s.dynamicDemo&&s.page.url()===fixture&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>['expand','nextStage','previousStage'].includes(e.id)))});
+    s.refs.set(id,{handle,info,href,external});fields.push({id,visualIndex:fields.length+1,viewportBounds:visual,tag:info.tag,type:info.type,label:String(info.label).replace(/\s+/g,' ').trim().slice(0,160),required:info.required,draft,toggle,attachment,dynamicControl:!!dynamicControl,follow:!!href||!!external,...(external?{externalOrigin:new URL(external).origin}:{}),inViewport:visual!==null,click:!!(s.dynamicDemo&&s.page.url()===fixture&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>['expand','nextStage','previousStage'].includes(e.id)))});
    }
   }finally{for(const h of nodes)if(![...s.refs.values()].some(r=>r.handle===h))await h.dispose().catch(()=>{})}
-  return {session:s.id,snapshot:s.snapshot,demo:s.demo,draftMode:s.draftMode,dynamicDraft:!!s.dynamicDraft,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),title:await s.page.title(),status:s.status,outcome:pageOutcome(s.status),resourceDiagnostics:s.resources.snapshot(),...(rendering?{rendering}:{}),text:(await s.page.locator('body').innerText({timeout:5000})).slice(0,5000),elements:fields};
+  return {session:s.id,snapshot:s.snapshot,demo:s.demo,draftMode:s.draftMode,dynamicDraft:!!s.dynamicDraft,stagedOffline:!!s.stagedOffline,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),title:await s.page.title(),status:s.status,outcome:pageOutcome(s.status),resourceDiagnostics:s.resources.snapshot(),...(rendering?{rendering}:{}),text:(await s.page.locator('body').innerText({timeout:5000})).slice(0,5000),elements:fields};
  }
  async function recordNavigation(s,r){s.status=r?.status()??null;s.statuses ||= new Map();s.statuses.set(s.page,s.status);return inspect(s)}
  async function navigate(s,url){const r=await s.page.goto(url,{waitUntil:'domcontentloaded',timeout:30000});return recordNavigation(s,r)}
@@ -100,6 +102,25 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   return {session:s.id,snapshot:s.snapshot,element,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),...f,demo:s.demo};
  }
  async function run(id,fn){const s=lookup(id);s.active=true;try{return await fn(s)}catch(e){if(!(e instanceof StaleReferenceError))await close();throw e}finally{s.active=false;if(session===s)arm(s)}}
+ async function attachFiles(s,ref,element,documents){
+  await assertSafePage(s);
+  if(!(s.demo||s.draftMode)||s.status!==200)throw new StaleReferenceError('Draft required');
+  const r=findRef(ref,s.snapshot,s.refs,element);
+  if(r.info.tag!=='input'||r.info.type!=='file')throw new StaleReferenceError('Invalid file input');
+  const state=await r.handle.evaluate(e=>({valid:e.isConnected&&e.type==='file'&&!e.disabled,multiple:e.multiple,existingFiles:e.files.length,accept:e.accept}));
+  if(!state.valid)throw new StaleReferenceError('Invalid file input');
+  try{validateFileSelection(state,documents)}catch(e){throw new StaleReferenceError(e.message)}
+  // In a dynamic draft, file selection may trigger asynchronous upload handlers.
+  // Retain the existing non-submission boundary for the entire staged session.
+  if(s.dynamicDraft)s.stagedOffline=true;
+  try{await r.handle.setInputFiles(documents.map(d=>({name:d.name,mimeType:d.mimeType,buffer:d.buffer})),{timeout:10000})}catch{throw new StaleReferenceError('Attachment selection failed')}
+  let files;try{files=await r.handle.evaluate(async e=>Promise.all(Array.from(e.files,async f=>{
+   const digest=await crypto.subtle.digest('SHA-256',await f.arrayBuffer());
+   return {name:f.name,size:f.size,sha256:Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')};
+  })))}catch{throw new StaleReferenceError('Attachment browser digest failed')}
+  if(files.length!==documents.length||files.some((f,i)=>f.name!==documents[i].name||f.size!==documents[i].size||f.sha256!==documents[i].sha256))throw new StaleReferenceError('Attachment verification failed');
+  return {attached:true,files,submitted:false,externalUploadConfirmed:false,stagedOffline:!!s.stagedOffline};
+ }
  return {
  // Cross-origin research is opened in a fresh anonymous session; never changes the source or its routing policy.
  externalLink:(id,ref,element)=>run(id,async s=>{
@@ -121,6 +142,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
    const c=await browser.newContext({acceptDownloads:demo,serviceWorkers:'block',javaScriptEnabled:s.dynamicDemo||s.dynamicDraft||(!demo&&!draftMode)});
    await c.route('**/*',async r=>{
     const req=r.request();
+    if(s.stagedOffline&&!demo){s.resources.record('policy_block',req.resourceType());return r.abort()}
     if(s.humanAuth&&Date.now()<s.humanAuth.expires&&s.humanAuth.permit.consume({url:req.url(),method:req.method(),main:req.isNavigationRequest()&&req.frame()===s.page.mainFrame()})){
      try{
       const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});
@@ -324,29 +346,10 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   return {session:s.id,snapshot:s.snapshot,element,url:s.page.url(),tab:s.tabs.indexOf(s.page)+1,label:String(r.info.label).trim().slice(0,160),existingFiles:await r.handle.evaluate(e=>e.files.length),multiple:await r.handle.evaluate(e=>e.multiple),accept:await r.handle.evaluate(e=>e.accept)};
  }),
  attachDocument:(id,ref,element,document)=>run(id,async s=>{
-  if(!(s.demo||s.draftMode)||s.status!==200)throw Error('Static draft required');
-  const r=findRef(ref,s.snapshot,s.refs,element);
-  if(r.info.tag!=='input'||r.info.type!=='file'||r.info.disabled||!await r.handle.evaluate(e=>e.isConnected&&e.type==='file'&&!e.disabled))throw Error('Invalid file input');
-  await r.handle.setInputFiles({name:document.name,mimeType:document.mimeType,buffer:document.buffer},{timeout:10000});
-  const f=await r.handle.evaluate(e=>({count:e.files.length,name:e.files[0]?.name,size:e.files[0]?.size}));
-  if(f.count!==1||f.name!==document.name||f.size!==document.size)throw Error('Attachment mismatch');
-  return {attached:true,submitted:false,document:document.id,name:f.name,size:f.size,sha256:document.sha256};
+  const result=await attachFiles(s,ref,element,[document]),f=result.files[0];
+  return {...result,document:document.id,name:f.name,size:f.size,sha256:f.sha256};
  }),
- attachDocuments:(id,ref,element,documents)=>run(id,async s=>{
-  await assertSafePage(s);
-  if(!(s.demo||s.draftMode)||s.status!==200)throw new StaleReferenceError('Draft required');
-  const r=findRef(ref,s.snapshot,s.refs,element);
-  if(r.info.tag!=='input'||r.info.type!=='file'||!Array.isArray(documents)||documents.length<1||documents.length>4)throw new StaleReferenceError('Invalid attachment');
-  const state=await r.handle.evaluate(e=>({valid:e.isConnected&&e.type==='file'&&!e.disabled,multiple:e.multiple,count:e.files.length}));
-  if(!state.valid||(documents.length>1&&!state.multiple)||state.count)throw new StaleReferenceError('Input unavailable, single-file only or already populated');
-  try{await r.handle.setInputFiles(documents.map(d=>({name:d.name,mimeType:d.mimeType,buffer:d.buffer})),{timeout:10000})}catch{throw Error('Attachment selection failed')}
-  let files;try{files=await r.handle.evaluate(async e=>Promise.all(Array.from(e.files,async f=>{
-   const digest=await crypto.subtle.digest('SHA-256',await f.arrayBuffer());
-   return {name:f.name,size:f.size,sha256:Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')};
-  })))}catch{throw Error('Attachment browser digest failed')}
-  if(files.length!==documents.length||files.some((f,i)=>f.name!==documents[i].name||f.size!==documents[i].size||f.sha256!==documents[i].sha256))throw Error('Attachment verification failed');
-  return {attached:true,files,submitted:false,externalUploadConfirmed:false};
- }),
+ attachDocuments:(id,ref,element,documents)=>run(id,s=>attachFiles(s,ref,element,documents)),
  submissionPlan:(id,ref,element)=>run(id,s=>submissionPlan(s,ref,element)),
  submitForm:(id,ref,element,expected)=>run(id,async s=>{
   const plan=await submissionPlan(s,ref,element);if(JSON.stringify(plan)!==JSON.stringify(expected))throw new StaleReferenceError('Form changed');
@@ -420,7 +423,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
  review:(id)=>run(id,async s=>{
   if(!(s.demo||s.draftMode))throw Error('Draft mode required');
   const fields=await s.page.locator('input,textarea,select').evaluateAll((nodes,dynamic)=>nodes.filter(e=>!e.disabled&&e.type!=='hidden'&&(dynamic||e.getClientRects().length)).map(e=>({required:e.required,filled:e.type==='checkbox'||e.type==='radio'?e.checked:!!e.value.trim(),valid:e.validity.valid})),s.dynamicDemo);
-  return {session:s.id,demo:s.demo,fields,ready:fields.every(f=>f.valid&&(!f.required||f.filled)),submitted:false};
+  return {session:s.id,demo:s.demo,fields,ready:fields.length>0&&fields.every(f=>f.valid&&(!f.required||f.filled)),submitted:false};
  }),
  capture:(id)=>run(id,async s=>{
   if(!s.demo)throw Error('Capture limited to offline fixture');

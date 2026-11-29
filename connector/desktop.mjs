@@ -1,3 +1,4 @@
+import {validateFileSelection} from './form-attachment-policy.mjs';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {z} from 'zod';
@@ -130,6 +131,7 @@ const attachmentArgs={...liveRef,document:sessionId};
 async function attachmentPlan({session,snapshot,element,document}){
  const target=await live.attachmentTarget(session,snapshot,element);
  const meta=vault.list().find(d=>d.id===document);if(!meta)throw Error('Document unavailable');
+ validateFileSelection(target,[meta]);
  const digest=createHash('sha256').update(JSON.stringify([target,meta.id,meta.sha256])).digest('hex');
  return {target,meta,digest};
 }
@@ -152,7 +154,7 @@ async function batchAttachmentPlan(args){
  if(args.documents.length>1&&!target.multiple)throw Error('Input does not accept multiple documents');
  const metas=args.documents.map(id=>vault.list().find(d=>d.id===id));
  if(metas.some(d=>!d))throw Error('Document unavailable');
- if(new Set(metas.map(d=>d.name)).size!==metas.length)throw Error('Duplicate filenames');
+ validateFileSelection(target,metas);
  const digest=createHash('sha256').update(JSON.stringify([target,metas.map(d=>[d.id,d.sha256])])).digest('hex');
  return {target,metas,digest};
 }
