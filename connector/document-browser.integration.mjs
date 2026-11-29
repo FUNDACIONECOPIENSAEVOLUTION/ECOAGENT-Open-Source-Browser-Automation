@@ -23,7 +23,7 @@ try{
  const decision=await fetch(ui.url+'/decide',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({id:a.id,allow:true})});
  assert.equal(decision.status,200);assert.ok(approvals.consume(a.id,request));
  const d=vault.get(doc.id);
- try{const attached=await live.attachDocument(session,page.snapshot,field.id,d);assert.equal(attached.attached,true);assert.equal(attached.submitted,false);assert.equal(attached.size,bytes.length);assert.equal(attached.sha256,doc.sha256)}finally{d.buffer.fill(0)}
+ try{const attached=await live.attachDocument(session,page.snapshot,field.id,d);assert.equal(attached.attached,true);assert.equal(attached.submitted,false);assert.equal(attached.size,bytes.length);assert.equal(attached.sha256,doc.sha256);assert.equal(attached.externalUploadConfirmed,false);assert.equal(attached.files[0].sha256,doc.sha256);await assert.rejects(live.attachDocument(session,page.snapshot,field.id,d),/occupied/);assert.equal((await live.attachmentTarget(session,page.snapshot,field.id)).existingFiles,1)}finally{d.buffer.fill(0)}
  assert.throws(()=>approvals.consume(a.id,request));
  assert.ok(vault.remove(doc.id));console.log('LOCAL DOCUMENT APPROVAL AND CHROMIUM 20 MIB ATTACHMENT OK');
 }finally{if(session)await live.close(session).catch(()=>{});await ui.close()}
