@@ -20,3 +20,12 @@ test('response captures survive restart without becoming official receipts',()=>
   const path=join(directory,first.evidenceFile);const data=JSON.parse(readFileSync(path,'utf8'));data.capture[2]='changed';writeFileSync(path,JSON.stringify(data));assert.throws(()=>responseEvidenceMetadata(directory,entry.id));
  }finally{rmSync(directory,{recursive:true,force:true})}
 });
+
+test('validated post redirect can persist response evidence without claiming receipt confirmation',()=>{
+ const directory=mkdtempSync(join(tmpdir(),'ecoagent-redirect-'));
+ try{const entry={id:'9de92211-3d90-45c7-90aa-b607a94cfca3',attempted:true,httpStatus:303,endpoint:'https://example.org/apply',responseURL:'https://example.org/thanks',responseStatus:200,demo:false};
+ const args={entry,url:entry.responseURL,title:'Thanks',body:'Reference TEST-456',directory};
+ const result=storeResponseEvidence(args);assert.equal(result.httpStatus,200);assert.equal(result.submitted,false);assert.equal(result.confirmed,false);assert.deepEqual(responseEvidenceMetadata(directory,entry.id),result);
+ for(const invalid of [{...entry,httpStatus:307},{...entry,responseStatus:400},{...entry,responseURL:'https://other.example.org/thanks'},{...entry,responseURL:'https://example.org/thanks?token=123'}])assert.throws(()=>storeResponseEvidence({...args,entry:invalid,url:invalid.responseURL}));
+ }finally{rmSync(directory,{recursive:true,force:true})}
+});
