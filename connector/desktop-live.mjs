@@ -16,7 +16,7 @@ import {createResourceDiagnostics} from './resource-diagnostics.mjs';
 import {canDraft,validateDraft,findRef,StaleReferenceError} from './desktop-live-policy.mjs';
 import {sensitiveField} from '../privacy.mjs';
 import {createHash} from 'node:crypto';
-import {createPostPermit} from './submission-permit.mjs';
+import {createPostPermit,submissionRedirect,createReceiptReadPermit} from './submission-permit.mjs';
 import {authEndpoint,safeAuthRedirect,canRenewAuthPermit} from './human-auth-policy.mjs';
 import {createSubmissionLedger} from './submission-ledger.mjs';
 import {storeReceipt,storeResponseEvidence} from './receipt-store.mjs';
@@ -187,6 +187,13 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
      if(!localWorkRequestAllowed({raw:req.url(),origin:s.origin,method:req.method(),type:req.resourceType(),body:req.postDataBuffer(),enabled:localWorkSites.enabled(s.origin),stagedOffline:s.stagedOffline,localInteraction:!!s.localInteraction})){s.resources.record('policy_block',req.resourceType(),req.url());return r.abort()}
      try{const res=await publicFetch(req.url(),{method:req.method(),timeout:15000,maxBytes:8*1024*1024});try{if(res.status()>=300&&res.status()<400)return await r.abort();return await fulfillPublicResponse(r,res)}finally{await res.dispose()}}catch{return r.abort().catch(()=>{})}
     }
+    // Only the one actual browser GET caused by the approved native POST may read a receipt.
+    if(s.receiptPermit?.consume({url:req.url(),method:req.method(),main:req.isNavigationRequest()&&req.frame()===s.page.mainFrame(),previousURL:req.redirectedFrom()?.url(),previousMethod:req.redirectedFrom()?.method()})){
+     try{const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});try{
+      if(res.status()<200||res.status()>=300)return await r.fulfill({status:409,contentType:'text/plain',body:'Receipt read requires manual review'});
+      await r.fulfill({response:res});s.responseURL=req.url();s.responseStatus=res.status();return;
+     }finally{await res.dispose()}}catch{await r.abort().catch(()=>{});return}
+    }
     if(s.stagedOffline&&!demo){s.resources.record('policy_block',req.resourceType());return r.abort()}
     if(s.humanAuth&&Date.now()<s.humanAuth.expires&&s.humanAuth.permit.consume({url:req.url(),method:req.method(),main:req.isNavigationRequest()&&req.frame()===s.page.mainFrame()})){
      try{
@@ -205,7 +212,12 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     if(s.localInteraction&&!demo){s.localInteraction.blocked++;return r.abort()}
     if(s.postPermit?.consume({url:req.url(),method:req.method(),main:req.isNavigationRequest()&&req.frame()===s.page.mainFrame()})){
      if(demo){s.postStatus=200;return r.fulfill({status:200,contentType:'text/html',body:'<html><title>Synthetic receipt</title><body>OFFLINE TEST ONLY <a href="'+fixtureDownload+'">Download synthetic receipt</a></body></html>'})}
-     try{const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});try{s.postStatus=res.status();if(res.status()>=300&&res.status()<400)return r.fulfill({status:409,contentType:'text/plain',body:'Submission response redirect requires manual review'});return await r.fulfill({response:res})}finally{await res.dispose()}}catch{await r.abort().catch(()=>{});return}
+     try{const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});try{s.postStatus=res.status();if(res.status()>=300&&res.status()<400){
+      const next=submissionRedirect(res.headers().location,req.url(),res.status());
+      if(!next)return await r.fulfill({status:409,contentType:'text/plain',body:'Submission response redirect requires manual review'});
+      s.receiptPermit=createReceiptReadPermit(req.url(),next,res.status());
+      return await r.fulfill({response:res,headers:{...res.headers(),location:next}});
+     }return await r.fulfill({response:res})}finally{await res.dispose()}}catch{await r.abort().catch(()=>{});return}
     }
     if(demo){if(r.request().url()===fixtureDownload&&r.request().method()==='GET')return r.fulfill({status:200,headers:{'content-type':'text/plain','content-disposition':'attachment; filename="ecoagent-demo.txt"'},body:sampleDocument});if([fixture,fixtureNext].includes(r.request().url())&&r.request().method()==='GET')return r.fulfill({status:200,contentType:'text/html',body:r.request().url()===fixture?(s.dynamicDemo?dynamicHTML:html):'<html><title>Second page</title><body>Offline navigation successful</body></html>'});return r.abort()}
     if(allowRenderAsset({raw:req.url(),origin:s.origin,method:req.method(),type:req.resourceType(),approved:approvedAssetOrigins(),demo:s.demo,draftMode:s.draftMode,dynamicDraft:s.dynamicDraft,localView:s.localView,stagedOffline:s.stagedOffline,localInteraction:!!s.localInteraction,handoff:s.handoff,humanAuth:!!s.humanAuth,authenticatedPreviewBlocked:s.authenticatedPreviewBlocked,visualAssetsFrozen:!!s.visualAssetsFrozen,pageURL:s.page?.url()||''})){
@@ -404,11 +416,11 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   const plan=await submissionPlan(s,ref,element);if(JSON.stringify(plan)!==JSON.stringify(expected))throw new StaleReferenceError('Form changed');
   const r=findRef(ref,s.snapshot,s.refs,element);
   const entry=ledger.reserve(plan);
-  s.postPermit=createPostPermit(plan.action);s.postStatus=null;
+  s.postPermit=createPostPermit(plan.action);s.postStatus=null;s.receiptPermit=null;s.responseURL=null;s.responseStatus=null;
   try{await r.handle.click({timeout:15000});await s.page.waitForLoadState('domcontentloaded',{timeout:15000})}catch{}finally{
-   const attempted=s.postPermit.used();s.postPermit=null;
-   s.lastSubmission=ledger.record(entry.id,{attempted,httpStatus:s.postStatus});
-   s.status=s.postStatus;s.statuses?.set(s.page,s.status);
+   const attempted=s.postPermit.used();s.postPermit=null;s.receiptPermit=null;
+   s.lastSubmission=ledger.record(entry.id,{attempted,httpStatus:s.postStatus,responseURL:s.responseURL,responseStatus:s.responseStatus});
+   s.status=s.lastSubmission.responseStatus??s.postStatus;s.statuses?.set(s.page,s.status);
   }
   return s.lastSubmission;
  }),
@@ -417,19 +429,19 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   const entry=s.lastSubmission;
   if(!entry.attempted||entry.httpStatus===null)return {...entry,evidenceAvailable:false};
   await assertSafePage(s);
-  const url=readViewURL(s.page.url());if(url.href!==entry.endpoint)return {...entry,evidenceAvailable:false,reason:'page_changed'};
-  if(entry.httpStatus>=300&&entry.httpStatus<400)return {...entry,evidenceAvailable:false,reason:'submission_redirect_requires_manual_review'};
+  const url=readViewURL(s.page.url());if(url.href!==(entry.responseURL??entry.endpoint))return {...entry,evidenceAvailable:false,reason:'page_changed'};
+  if(entry.httpStatus>=300&&entry.httpStatus<400&&!entry.responseStatus)return {...entry,evidenceAvailable:false,reason:'submission_redirect_requires_manual_review'};
   const title=(await s.page.title()).slice(0,300);
   const body=(await s.page.locator('body').innerText({timeout:5000})).slice(0,12000);
   const evidenceSHA256=createHash('sha256').update(JSON.stringify([url.href,title,body])).digest('hex');
-  if(entry.httpStatus<200||entry.httpStatus>=300)return {...entry,evidenceAvailable:true,title,text:body,evidenceSHA256,evidenceStored:false,reason:'non_success_response',confirmed:false,submitted:false};
+  if((entry.responseStatus??entry.httpStatus)<200||(entry.responseStatus??entry.httpStatus)>=300)return {...entry,evidenceAvailable:true,title,text:body,evidenceSHA256,evidenceStored:false,reason:'non_success_response',confirmed:false,submitted:false};
   const capture=storeResponseEvidence({entry,url:url.href,title,body,directory:join(root,'local-config','receipts')});
-  return {...entry,...capture,evidenceAvailable:true,title,text:body,confirmed:false,submitted:false};
+  return {...entry,...capture,httpStatus:entry.httpStatus,evidenceAvailable:true,title,text:body,confirmed:false,submitted:false};
  }),
  receiptDownload:(id,ref,element)=>run(id,async s=>{
   await assertSafePage(s);
   const entry=s.lastSubmission;
-  if(!entry?.attempted||entry.httpStatus<200||entry.httpStatus>=300||s.page.url()!==entry.endpoint)throw new StaleReferenceError('Current response required');
+  if(!entry?.attempted||(entry.responseStatus??entry.httpStatus)<200||(entry.responseStatus??entry.httpStatus)>=300||s.page.url()!==(entry.responseURL??entry.endpoint))throw new StaleReferenceError('Current response required');
   const r=findRef(ref,s.snapshot,s.refs,element);
   if(r.info.tag!=='a'||!await r.handle.isVisible())throw new StaleReferenceError('Visible receipt link required');
   const href=await r.handle.evaluate(e=>e.href);
