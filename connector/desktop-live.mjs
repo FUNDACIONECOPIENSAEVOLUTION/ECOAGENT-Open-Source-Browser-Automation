@@ -18,6 +18,7 @@ import {sensitiveField} from '../privacy.mjs';
 import {createHash} from 'node:crypto';
 import {createPostPermit,submissionRedirect,createReceiptReadPermit} from './submission-permit.mjs';
 import {nativePostMatches} from './native-post.mjs';
+import {createAjaxProbe} from './ajax-probe.mjs';
 import {authEndpoint,safeAuthRedirect,canRenewAuthPermit} from './human-auth-policy.mjs';
 import {createSubmissionLedger} from './submission-ledger.mjs';
 import {storeReceipt,storeResponseEvidence} from './receipt-store.mjs';
@@ -29,7 +30,7 @@ const fixtureSubmit=fixture+'/submit';
 const sampleDocument=Buffer.from('ECOAGENT synthetic document for offline testing.\n','utf8');
 const sampleHash=createHash('sha256').update(sampleDocument).digest('hex');
 const html='<html><head><title>ECOAGENT local form fixture</title></head><body><h1>Draft only</h1><form method="post" enctype="multipart/form-data" action="'+fixtureSubmit+'"><label>Project <input name="project" aria-required="true" maxlength="40"></label><label>Summary <textarea name="summary"></textarea></label><label>Category <select name="category"><option>Research</option><option>Environment</option></select></label><label>Accept demo <input type="checkbox" name="demoConsent"></label><label>Sample document <input type="file" name="demoDocument" multiple></label><label>Password <input type="password" name="password"></label><button type="submit">Submit</button><a href="'+fixtureNext+'">Next page</a></form></body></html>';
-const dynamicHTML='<html><head><title>ECOAGENT dynamic fixture</title></head><body><form id="draft"><label>Project <input name="project" required></label><button type="button" id="expand">Add details</button><section id="details" hidden><span id="summaryPrompt">Summary</span><textarea name="summary" aria-labelledby="summaryPrompt" required></textarea><div role="textbox" contenteditable="true" aria-label="Additional notes" style="min-height:24px;border:1px solid #777"></div><div role="textbox" contenteditable="true" aria-label="Password" style="min-height:24px;border:1px solid #777"></div></section><button type="button" id="nextStage">Next stage</button><section id="budgetStage" hidden><label>Budget <input name="budget" type="number" min="1" required></label><button type="button" id="previousStage">Previous stage</button></section><button type="submit">Submit</button></form><script>document.getElementById("expand").addEventListener("click",()=>{document.getElementById("details").hidden=false});document.getElementById("nextStage").addEventListener("click",()=>{const f=document.getElementById("draft");const project=f.elements.project;const summary=f.elements.summary;if(!project.value.trim()||!summary.value.trim())return;document.getElementById("budgetStage").hidden=false;document.getElementById("details").hidden=true;project.closest("label").hidden=true;document.getElementById("expand").hidden=true;document.getElementById("nextStage").hidden=true});document.getElementById("previousStage").addEventListener("click",()=>{document.getElementById("budgetStage").hidden=true;document.getElementById("details").hidden=false;document.querySelector("[name=project]").closest("label").hidden=false;document.getElementById("expand").hidden=false;document.getElementById("nextStage").hidden=false});document.getElementById("draft").addEventListener("submit",e=>e.preventDefault());</script></body></html>';
+const dynamicHTML='<html><head><title>ECOAGENT dynamic fixture</title></head><body><form id="draft"><label>Project <input name="project" required></label><button type="button" id="expand">Add details</button><section id="details" hidden><span id="summaryPrompt">Summary</span><textarea name="summary" aria-labelledby="summaryPrompt" required></textarea><div role="textbox" contenteditable="true" aria-label="Additional notes" style="min-height:24px;border:1px solid #777"></div><div role="textbox" contenteditable="true" aria-label="Password" style="min-height:24px;border:1px solid #777"></div></section><button type="button" id="nextStage">Next stage</button><section id="budgetStage" hidden><label>Budget <input name="budget" type="number" min="1" required></label><button type="button" id="previousStage">Previous stage</button></section><button type="submit">Submit</button></form><script>document.getElementById("expand").addEventListener("click",()=>{document.getElementById("details").hidden=false});document.getElementById("nextStage").addEventListener("click",()=>{const f=document.getElementById("draft");const project=f.elements.project;const summary=f.elements.summary;if(!project.value.trim()||!summary.value.trim())return;document.getElementById("budgetStage").hidden=false;document.getElementById("details").hidden=true;project.closest("label").hidden=true;document.getElementById("expand").hidden=true;document.getElementById("nextStage").hidden=true});document.getElementById("previousStage").addEventListener("click",()=>{document.getElementById("budgetStage").hidden=true;document.getElementById("details").hidden=false;document.querySelector("[name=project]").closest("label").hidden=false;document.getElementById("expand").hidden=false;document.getElementById("nextStage").hidden=false});document.getElementById("draft").addEventListener("submit",e=>{e.preventDefault();fetch("/ecoagent-local-fixture/ajax",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({project:e.target.elements.project.value,summary:e.target.elements.summary.value,budget:e.target.elements.budget.value})}).catch(()=>{});});</script></body></html>';
 export const maxTabs=80;
 export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=createSubmissionLedger(),approvalDeadline=()=>0}={}){
  let session=null;
@@ -199,6 +200,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
    const c=await browser.newContext({acceptDownloads:demo,serviceWorkers:'block',javaScriptEnabled:s.dynamicDemo||s.dynamicDraft||(!demo&&!draftMode)});
    await c.route('**/*',async r=>{
     const req=r.request();
+    if(s.ajaxProbe){let mainFrame=false;try{mainFrame=req.frame()===s.page.mainFrame()}catch{}s.ajaxProbe.observe({url:req.url(),method:req.method(),type:req.resourceType(),mainFrame,body:req.postDataBuffer(),contentType:req.headers()['content-type']});return r.abort()}
     if(s.localView){
      if(s.localInteraction)s.localInteraction.blocked++;
      if(!localWorkRequestAllowed({raw:req.url(),origin:s.origin,method:req.method(),type:req.resourceType(),body:req.postDataBuffer(),enabled:localWorkSites.enabled(s.origin),stagedOffline:s.stagedOffline,localInteraction:!!s.localInteraction})){s.resources.record('policy_block',req.resourceType(),req.url());return r.abort()}
@@ -455,6 +457,19 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   return {...result,document:document.id,name:f.name,size:f.size,sha256:f.sha256};
  }),
  attachDocuments:(id,ref,element,documents)=>run(id,s=>attachFiles(s,ref,element,documents)),
+ probeSubmission:(id,ref,element)=>run(id,async s=>{
+  await assertSafePage(s);
+  if(!(s.dynamicDraft||s.dynamicDemo)||s.localView||s.handoff||s.humanAuth||s.authenticatedPreviewBlocked||s.status!==200||s.postPermit||s.lastSubmission?.attempted)throw new StaleReferenceError('Dynamic draft required');
+  if(!s.demo&&verificationDependencyBlocked(s.resources.snapshot()))throw new StaleReferenceError('Verification dependency blocked');
+  const r=findRef(ref,s.snapshot,s.refs,element);
+  const valid=await r.handle.evaluate(e=>e.isConnected&&!e.disabled&&e.type==='submit'&&!!e.form&&e.form.checkValidity()&&!e.hasAttribute('formaction')&&!e.hasAttribute('formmethod')&&!e.hasAttribute('formtarget')&&!e.formNoValidate).catch(()=>false);
+  if(!valid||!await r.handle.isVisible())throw new StaleReferenceError('Submission form invalid');
+  const before=s.page.url(),probe=createAjaxProbe(s.origin);
+  s.stagedOffline=true;s.visualAssetsFrozen=true;s.ajaxProbe=probe;
+  try{await r.handle.click({timeout:5000});await s.page.waitForTimeout(1200)}catch{}finally{s.ajaxProbe=null}
+  const result=probe.result();const state=s.page.url()===before?await inspect(s):null;
+  return {...result,session:s.id,demo:s.demo,pageChanged:s.page.url()!==before,...(state?{snapshot:state.snapshot}:{}),localDraftMayHaveChanged:true};
+ }),
  submissionPlan:(id,ref,element)=>run(id,s=>submissionPlan(s,ref,element)),
  submitForm:(id,ref,element,expected)=>run(id,async s=>{
   const plan=await submissionPlan(s,ref,element);if(JSON.stringify(plan)!==JSON.stringify(expected))throw new StaleReferenceError('Form changed');
