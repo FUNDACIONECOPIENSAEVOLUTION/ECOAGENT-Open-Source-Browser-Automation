@@ -123,3 +123,24 @@ export function bootstrapPageURL({frameURL,pendingURL,mainFrame,samePage}){
  if(frameURL==='about:blank'||frameURL==='')return reviewedBootstrapPages.has(pendingURL)?pendingURL:'';
  return reviewedBootstrapPages.has(frameURL)?frameURL:'';
 }
+
+// Bounded anonymous initialization on a specifically reviewed public form.
+// This is not an API write grant or an authentication mechanism. All requests
+// are same-origin main-frame GETs before any draft data is entered.
+const reviewedDataPages=new Set(['https://www.comeet.co/jobs/98.008/5E.A6A-69.40C/apply']);
+export function anonymousBootstrapRead({raw,origin,method,type,pageURL,body=null,dynamicDraft=false,stagedOffline=false,visualAssetsFrozen=false,handoff=false,humanAuth=false,localInteraction=false,authenticatedPreviewBlocked=false}){
+ try{
+  if(!dynamicDraft||stagedOffline||visualAssetsFrozen||handoff||humanAuth||localInteraction||authenticatedPreviewBlocked||!reviewedDataPages.has(pageURL)||new URL(pageURL).origin!==origin||method!=='GET'||body!==null||!['xhr','fetch','script'].includes(type))return false;
+  const u=publicURL(raw);
+  if(u.origin!==origin||u.port||u.hash||u.href.length>2048||!/^\/[A-Za-z0-9_.\/-]{1,240}$/.test(u.pathname)||u.pathname.includes('//'))return false;
+  if(/(?:^|[\/_.-])(?:auth|login|logout|account|session|password|reset|delete|remove|submit|apply|upload|payment|private|admin|track|analytics|token|invite|unsubscribe|register|write|update|create|save)(?:[\/_.-]|$)/i.test(u.pathname))return false;
+  if(type==='script'&&!/\.(?:js|mjs)$/i.test(u.pathname))return false;
+  const entries=[...u.searchParams];
+  if(u.search&&(!entries.length||entries.length>8||new Set(entries.map(([k])=>k)).size!==entries.length))return false;
+  return entries.every(([k,v])=>/^[A-Za-z0-9_.-]{1,40}$/.test(k)&&!/token|secret|auth|pass|session|cookie|email|credential|signature|key|user|phone|name|redirect|url/i.test(k)&&/^[A-Za-z0-9_.-]{1,100}$/.test(v));
+ }catch{return false}
+}
+export function anonymousBootstrapResponseOK(type,contentType){
+ const mime=String(contentType||'').split(';')[0].trim().toLowerCase();
+ return type==='script'?['application/javascript','text/javascript','application/ecmascript','text/ecmascript','application/x-javascript'].includes(mime):['application/json','text/json','text/html','text/plain'].includes(mime);
+}
