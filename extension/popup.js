@@ -37,6 +37,13 @@ function pageOperation(op,arg){
    if(op==='checkClick')return {ok:true};
   }
  }
+ if(arg.supervised&&(op==='toggle'||op==='checkToggle')){
+  if(e.tagName!=='INPUT'||!['checkbox','radio'].includes(e.type)||typeof arg.checked!=='boolean'||e.type==='radio'&&!arg.checked)return {ok:false,error:'Selección no admitida'};
+  if(op==='checkToggle')return {ok:true};
+  globalThis.__ecoagent=null;
+  if(e.checked!==arg.checked)e.click();
+  const verified=e.isConnected&&e.checked===arg.checked&&location.href===arg.href;return {ok:verified,verified};
+ }
  if(op==='click'){if(arg.label!==label(e))return {ok:false,error:'El elemento cambió; inspecciona otra vez.'};globalThis.__ecoagent=null;e.click();return {ok:true}}
  if(op==='fill'||op==='checkFill'){
   if(location.origin!==arg.origin||location.href!==arg.href||arg.label!==label(e))return {ok:false,error:'El destino o el campo cambió'};
@@ -113,7 +120,7 @@ async function executeJob(j){
  if(!confirm('¿Ejecutar solicitud en '+j.origin+'? Revisa cada acción.'))return;
  await bridge('/v1/jobs/'+j.id+'/claim','POST');claimed=true;
  for(const a of j.steps){
- if(!['inspect','scroll','fill','click'].includes(a.op))throw Error('Operación remota no permitida');
+ if(!['inspect','scroll','fill','click','toggle'].includes(a.op))throw Error('Operación remota no permitida');
  const current=await active();if(current.id!==target||new URL(current.url).origin!==j.origin)throw Error('La pestaña u origen cambió');
  if(a.op==='scroll'){
   if(!['up','down'].includes(a.direction))throw Error('Dirección inválida');
@@ -121,12 +128,12 @@ async function executeJob(j){
   const ok=execution?.result?.ok===true;results.push({op:'scroll',ok});snapshot=null;$('elements').replaceChildren();if(!ok)status='failed';continue;
  }
  if(a.op==='inspect'){const snap=await operate('inspect');if(!snap.ok||snap.origin!==j.origin)throw Error(snap.error||'Origen no coincide');results.push({op:'inspect',snapshot:snap.nonce,elements:snap.elements});continue}
- const args={id:a.element,nonce:a.snapshot,label:a.label,tag:a.tag,type:a.type,value:a.value,origin:j.origin,href:current.url,supervised:true};
- const check=await operate(a.op==='fill'?'checkFill':'checkClick',args);if(!check?.ok)throw Error(check?.error||'Inspección compartida caducada');
- const message='Autorizar '+a.op+' en '+j.origin+'\n'+a.label+(a.op==='fill'?'\nValor: '+a.value+'\nLa página puede guardar cambios al editar.':'\nEl clic puede producir cambios. No autoriza envíos ni pagos.');
+ const args={id:a.element,nonce:a.snapshot,label:a.label,tag:a.tag,type:a.type,value:a.value,checked:a.checked,origin:j.origin,href:current.url,supervised:true};
+ const check=await operate(a.op==='fill'?'checkFill':a.op==='toggle'?'checkToggle':'checkClick',args);if(!check?.ok)throw Error(check?.error||'Inspección compartida caducada');
+ const message='Autorizar '+a.op+' en '+j.origin+'\n'+a.label+(a.op==='fill'?'\nValor: '+a.value+'\nLa página puede guardar cambios al editar.':a.op==='toggle'?'\nEstado solicitado: '+a.checked+'\nLa página puede guardar cambios.':'\nEl clic puede producir cambios. No autoriza envíos ni pagos.');
  if(!confirm(message)){status='cancelled';break}
  const after=await active();if(after.id!==target||after.url!==current.url)throw Error('Pestaña o documento cambió');
- const r=await operate(a.op,args);results.push({op:a.op,ok:r?.ok===true,...(a.op==='fill'?{verified:r?.verified===true}:{})});snapshot=null;$('elements').replaceChildren();if(!r?.ok){status='failed';break}
+ const r=await operate(a.op,args);results.push({op:a.op,ok:r?.ok===true,...(['fill','toggle'].includes(a.op)?{verified:r?.verified===true}:{})});snapshot=null;$('elements').replaceChildren();if(!r?.ok){status='failed';break}
  }
  }catch(e){status='failed';results.push({error:e.message});$('status').textContent=e.message}
  finally{if(claimed){try{const share=confirm('¿Compartir con el cliente los resultados mostrados? Las etiquetas pueden contener datos privados.');$('result').textContent=JSON.stringify(results,null,2);await bridge('/v1/jobs/'+j.id+'/finish','POST',{status,results:share?results:[]});}catch(e){$('status').textContent=e.message}}busy=false;await loadJobs()}
