@@ -15,7 +15,8 @@ export function versionedStaticAsset(raw,origin,method,type){
 // Restricted anonymous pre-edit bootstrap for the exact observed public job route.
 const reviewedBootstrapPages=new Set([
  'https://www.comeet.com/jobs/tripleten/98.008/ai-automation-teaching-experts/5E.A6A',
- 'https://www.comeet.com/jobs/tripleten/98.008/ai-automation-teaching-experts/5E.A6A-69.40C'
+ 'https://www.comeet.com/jobs/tripleten/98.008/ai-automation-teaching-experts/5E.A6A-69.40C',
+ 'https://www.comeet.co/jobs/98.008/5E.A6A-69.40C/apply'
 ]);
 const pollinationLogin='https://thepollinationproject.smapply.us/acc/l/';
 reviewedBootstrapPages.add(pollinationLogin);
@@ -108,7 +109,7 @@ export function reviewedBundleResponseOK(raw,type,contentType){
  try{
   const u=publicURL(raw);
   if(type!=='script')return true;
-  const reviewed=(u.origin==='https://www.comeet.com'&&(comeetReleaseScripts.has(u.pathname)||/^\/common\/assets\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]{1,120}$/.test(u.pathname)))||pollinationTranslation(u);
+  const reviewed=(['https://www.comeet.com','https://www.comeet.co'].includes(u.origin)&&(comeetReleaseScripts.has(u.pathname)||/^\/common\/assets\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]{1,120}$/.test(u.pathname)))||pollinationTranslation(u);
   if(!reviewed)return true;
   return /^(?:application|text)\/(?:javascript|ecmascript|x-javascript)(?:\s*;|$)/i.test(String(contentType||''));
  }catch{return false}
