@@ -82,7 +82,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     if(!attachment&&sensitiveField(info))continue;
     const id=randomUUID();let href=null,external=null;if(info.href)try{const u=readViewURL(info.href);if(u.origin===s.origin&&(!s.demo||u.href===fixtureNext||u.href===fixture))href=u.href;else if(!s.demo&&!s.draftMode&&s.status===200)external=u.href}catch{}
     const draft=(s.demo||s.draftMode)&&canDraft(info)&&s.status===200;
-    const dynamicControl=(s.dynamicDraft||s.dynamicDemo)&&s.status===200&&info.tag==='button'&&!!dynamicControlKind(await dynamicButtonInfo(handle),s.page.url());
+    const dynamicControl=(s.dynamicDraft||s.dynamicDemo)&&s.status===200&&!!dynamicControlKind(await dynamicButtonInfo(handle),s.page.url());
     const toggle=(s.demo||s.draftMode)&&s.status===200&&info.tag==='input'&&['checkbox','radio'].includes(info.type)&&!info.disabled&&!info.readOnly;
     const visual=await handle.evaluate(e=>{
      const r=e.getBoundingClientRect(),left=Math.max(0,r.left),top=Math.max(0,r.top),right=Math.min(innerWidth,r.right),bottom=Math.min(innerHeight,r.bottom);
@@ -92,10 +92,10 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     s.refs.set(id,{handle,info,href,external,picker});fields.push({id,visualIndex:fields.length+1,viewportBounds:visual,tag:info.tag,type:info.type,label:String(info.label).replace(/\s+/g,' ').trim().slice(0,160),required:info.required,requiredHint:!!(info.required||info.ariaRequired||/^\s*\*/.test(info.label)),...(info.maxLength!==null?{maxLength:info.maxLength}:{}),...(buttonRole(info)?{buttonRole:buttonRole(info)}:{}),draft,toggle,attachment,...(picker?{filePickerPresentation:picker.kind,offlineSelectionOnly:true}:{}),dynamicControl:!!dynamicControl,follow:!!href||!!external,...(external?{externalOrigin:new URL(external).origin}:{}),inViewport:visual!==null,click:!!(s.dynamicDemo&&s.page.url()===fixture&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>['expand','nextStage','previousStage'].includes(e.id)))});
    }
   }finally{for(const h of nodes)if(![...s.refs.values()].some(r=>r.handle===h))await h.dispose().catch(()=>{})}
-  return {session:s.id,snapshot:s.snapshot,demo:s.demo,draftMode:s.draftMode,dynamicDraft:!!s.dynamicDraft,stagedOffline:!!s.stagedOffline,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),title:await s.page.title(),status:s.status,outcome:pageOutcome(s.status),resourceDiagnostics:s.resources.snapshot(),...(rendering?{rendering}:{}),text:(await s.page.locator('body').innerText({timeout:5000})).slice(0,5000),elements:fields};
+  return {session:s.id,snapshot:s.snapshot,demo:s.demo,draftMode:s.draftMode,dynamicDraft:!!s.dynamicDraft,stagedOffline:!!s.stagedOffline,...(s.renderFirst?{renderFirst:true}:{}),tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),title:await s.page.title(),status:s.status,outcome:pageOutcome(s.status),resourceDiagnostics:s.resources.snapshot(),...(rendering?{rendering}:{}),text:(await s.page.locator('body').innerText({timeout:5000})).slice(0,5000),elements:fields};
  }
  async function recordNavigation(s,r){s.status=r?.status()??null;s.statuses ||= new Map();s.statuses.set(s.page,s.status);return inspect(s)}
- async function dynamicButtonInfo(handle){return handle.evaluate(e=>({connected:e.isConnected,tag:e.tagName.toLowerCase(),type:e.type,disabled:e.disabled||e.getAttribute('aria-disabled')==='true',associatedForm:!!e.form,override:['formaction','formmethod','formtarget','formenctype','formnovalidate'].some(a=>e.hasAttribute(a)),label:(e.getAttribute('aria-label')||e.innerText||'').trim().slice(0,160)}));}
+ async function dynamicButtonInfo(handle){return handle.evaluate(e=>({connected:e.isConnected,tag:e.tagName.toLowerCase(),type:e.type,role:e.getAttribute('role')||'',inListbox:!!e.closest('[role=listbox]'),safeOption:!e.closest('a[href],button,input,textarea,select,[contenteditable],[aria-disabled=true]')&&!e.querySelector('a[href],button,input,textarea,select,[contenteditable]'),disabled:e.disabled||e.getAttribute('aria-disabled')==='true',associatedForm:!!e.form,override:['formaction','formmethod','formtarget','formenctype','formnovalidate'].some(a=>e.hasAttribute(a)),label:(e.getAttribute('aria-label')||e.innerText||'').trim().slice(0,160)}));}
  async function navigate(s,url){const page=s.page;const navigation={page,url};s.bootstrapNavigation=navigation;try{const r=await page.goto(url,{waitUntil:'domcontentloaded',timeout:30000});return await recordNavigation(s,r)}finally{if(s.bootstrapNavigation===navigation)s.bootstrapNavigation=null}}
  function requestBootstrapPage(s,req){try{const frame=req.frame(),page=frame.page();return bootstrapPageURL({frameURL:frame.url(),pendingURL:s.bootstrapNavigation?.page===page?s.bootstrapNavigation.url:'',mainFrame:frame===page.mainFrame(),samePage:page===s.page});}catch{return ''}}
  async function navigationGuard(s,discard){
@@ -266,7 +266,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
    // any applicant data. No new origins or methods are permitted.
    s.draftMode=false;s.dynamicDraft=false;
    let loaded;
-   try{loaded=await navigate(s,u.href)}
+   try{loaded=await navigate(s,u.href);if(!loaded.blocked){await s.page.waitForLoadState('networkidle',{timeout:3000}).catch(()=>{});loaded=await inspect(s)}}
    finally{
     // Freeze the network BEFORE exposing any editable references.
     s.stagedOffline=true;s.visualAssetsFrozen=true;s.draftMode=true;s.dynamicDraft=true;s.renderFirst=true;
@@ -412,7 +412,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   await assertSafePage(s);
   if(!(s.dynamicDraft||s.dynamicDemo)||s.status!==200)throw new StaleReferenceError('Dynamic draft required');
   const r=findRef(ref,s.snapshot,s.refs,element);
-  if(r.info.tag!=='button'||!await r.handle.isVisible())throw new StaleReferenceError('Explicit non-submit button required');
+  if(!await r.handle.isVisible())throw new StaleReferenceError('Explicit non-submit button required');
   const info=await dynamicButtonInfo(r.handle);const kind=dynamicControlKind(info,s.page.url());
   if(!kind)throw new StaleReferenceError('Button unavailable');
   return {session:s.id,snapshot:s.snapshot,element,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),label:info.label,kind,demo:s.demo};
@@ -424,7 +424,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   const info=await dynamicButtonInfo(r.handle);const kind=dynamicControlKind(info,s.page.url());
   const valid=!!kind&&kind===expected.kind&&info.label===expected.label&&await r.handle.isVisible();
   if(!valid||expected.session!==s.id||expected.snapshot!==s.snapshot||expected.element!==element||expected.url!==s.page.url()||expected.tab!==s.tabs.indexOf(s.page)+1)throw new StaleReferenceError('Control changed');
-  const before=s.page.url();if(s.localView||kind==='reviewed_form_expansion'){s.stagedOffline=true;s.visualAssetsFrozen=true;}s.localInteraction={blocked:0};
+  const before=s.page.url();if(s.localView||kind==='reviewed_form_expansion'||kind==='offline_listbox_option'){s.stagedOffline=true;s.visualAssetsFrozen=true;}s.localInteraction={blocked:0};
   let blocked=0;
   try{await r.handle.click({timeout:5000});await s.page.waitForTimeout(300);if(s.page.url()!==before)throw new StaleReferenceError('Unexpected navigation');blocked=s.localInteraction.blocked}
   finally{s.localInteraction=null}
