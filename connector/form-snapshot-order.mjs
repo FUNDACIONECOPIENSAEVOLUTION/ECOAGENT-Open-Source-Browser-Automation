@@ -7,6 +7,7 @@ export async function formSnapshotNodes(page,{includeFilePickers=false}={}){
  try{
   const secondary=await page.locator(navigation+':visible').elementHandles();
   const hiddenPickers=includeFilePickers?await page.locator('input[type=file]:not(:visible)').elementHandles():[];
-  return [...primary,...hiddenPickers,...secondary];
+  const hiddenChoices=includeFilePickers?await page.locator('input:is([type=radio],[type=checkbox]):not(:visible)').elementHandles():[];
+  return [...primary,...hiddenPickers,...hiddenChoices,...secondary];
  }catch(error){await Promise.all(primary.map(h=>h.dispose().catch(()=>{})));throw error}
 }

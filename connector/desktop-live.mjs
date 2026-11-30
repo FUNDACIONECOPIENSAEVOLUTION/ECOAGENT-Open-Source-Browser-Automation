@@ -23,6 +23,17 @@ import {authEndpoint,safeAuthRedirect,canRenewAuthPermit} from './human-auth-pol
 import {createSubmissionLedger} from './submission-ledger.mjs';
 import {storeReceipt,storeResponseEvidence} from './receipt-store.mjs';
 import {join} from 'node:path';
+// Only a uniquely associated visible native label may represent a hidden choice.
+// Executed in the page; returns the label element, never a value or a selector.
+function visibleChoiceLabel(e){
+ if(!e.isConnected||e.tagName!=='INPUT'||!['checkbox','radio'].includes(e.type)||e.disabled||e.readOnly||e.closest('[inert],[disabled]'))return null;
+ const labels=Array.from(e.labels||[]).filter(l=>{
+  if(l.control!==e||l.closest('[hidden],[inert],[aria-hidden=true]')||l.querySelector('a,button,input:not([type=radio]):not([type=checkbox]),textarea,select,[contenteditable]'))return false;
+  const r=l.getBoundingClientRect(),s=getComputedStyle(l);
+  return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility==='visible'&&!!l.innerText.trim();
+ });
+ return labels.length===1?labels[0]:null;
+}
 const fixture='https://example.org/ecoagent-local-fixture';
 const fixtureNext=fixture+'/next';
 const fixtureDownload=fixture+'/document.txt';
@@ -75,22 +86,26 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     if(fields.length>=(s.draftMode?120:60))continue;
     const visibleControl=await handle.isVisible().catch(()=>false);
     const picker=!visibleControl&&s.draftMode?await handle.evaluate(filePickerPresentation).catch(()=>null):null;
-    if(!visibleControl&&!picker)continue;
+    const choiceHandle=!visibleControl&&!picker&&s.draftMode?await handle.evaluateHandle(visibleChoiceLabel).catch(()=>null):null;
+    const choice=choiceHandle?.asElement()??null;
+    if(choiceHandle&&!choice)await choiceHandle.dispose().catch(()=>{});
+    if(!visibleControl&&!picker&&!choice)continue;
     const info=await handle.evaluate(e=>({tag:e.tagName.toLowerCase(),type:e.isContentEditable?'contenteditable':e.type||'',plainEditor:!!(e.isContentEditable&&e.matches('[contenteditable][role=textbox],[contenteditable=plaintext-only]')&&['DIV','SPAN','P'].includes(e.tagName)&&!e.parentElement?.isContentEditable&&!e.closest('[aria-readonly=true],[aria-disabled=true],[inert]')&&!e.querySelector('input,textarea,select,button,[contenteditable],iframe,a[href]')),name:e.name||'',label:(()=>{const clean=x=>{if(!x||x.matches('input,textarea,select,button,[contenteditable],script,style'))return '';const copy=x.cloneNode(true);copy.querySelectorAll('input,textarea,select,button,[contenteditable],script,style').forEach(n=>n.remove());return String(copy.textContent||'').trim()};const aria=(e.getAttribute('aria-labelledby')||'').trim().split(/\s+/).filter(Boolean).slice(0,8).map(id=>clean(e.ownerDocument.getElementById(id))).filter(Boolean).join(' ');const question=e.matches('input,textarea,select')?e.closest('li.application-question'):null;const prompts=question?Array.from(question.querySelectorAll('.application-label')).filter(x=>x.closest('li.application-question')===question):[];const prompt=prompts.length===1?clean(prompts[0]):'';const direct=aria||e.getAttribute('aria-label')||Array.from(e.labels||[]).map(clean).filter(Boolean).join(' ');return (['radio','checkbox'].includes(e.type)&&prompt&&direct&&prompt!==direct?prompt+' — '+direct:direct||prompt)||e.getAttribute('placeholder')||e.getAttribute('alt')||((!e.isContentEditable&&(e.tagName==='BUTTON'||e.tagName==='A'||e.hasAttribute('role')))?e.innerText:'')||''})(),autocomplete:e.autocomplete||'',required:!!e.required,ariaRequired:e.getAttribute('aria-required')==='true',maxLength:Number.isInteger(e.maxLength)&&e.maxLength>=0?e.maxLength:null,disabled:!!e.disabled,readOnly:!!e.readOnly||e.getAttribute('aria-readonly')==='true',href:e.tagName==='A'?e.href:'',associatedForm:!!e.form,override:e.hasAttribute('formaction')||e.hasAttribute('formmethod')||e.hasAttribute('formenctype')||e.hasAttribute('formtarget')})).catch(()=>null);
-    if(!info)continue;
+    if(!info){if(choice)await choice.dispose().catch(()=>{});continue;}
     if(picker)info.label=picker.label;
     const attachment=(s.demo||s.draftMode)&&s.status===200&&info.tag==='input'&&info.type==='file'&&!info.disabled;
-    if(!attachment&&sensitiveField(info))continue;
+    if(!attachment&&sensitiveField(info)){if(choice)await choice.dispose().catch(()=>{});continue;}
     const id=randomUUID();let href=null,external=null;if(info.href)try{const u=readViewURL(info.href);if(u.origin===s.origin&&(!s.demo||u.href===fixtureNext||u.href===fixture))href=u.href;else if(!s.demo&&!s.draftMode&&s.status===200)external=u.href}catch{}
     const draft=(s.demo||s.draftMode)&&canDraft(info)&&s.status===200;
     const dynamicControl=(s.dynamicDraft||s.dynamicDemo)&&s.status===200&&!!dynamicControlKind(await dynamicButtonInfo(handle),s.page.url());
     const toggle=(s.demo||s.draftMode)&&s.status===200&&info.tag==='input'&&['checkbox','radio'].includes(info.type)&&!info.disabled&&!info.readOnly;
-    const visual=await handle.evaluate(e=>{
+    const visual=await (choice||handle).evaluate(e=>{
      const r=e.getBoundingClientRect(),left=Math.max(0,r.left),top=Math.max(0,r.top),right=Math.min(innerWidth,r.right),bottom=Math.min(innerHeight,r.bottom);
      if(![left,top,right,bottom].every(Number.isFinite)||right<=left||bottom<=top)return null;
      return {x:Math.floor(left),y:Math.floor(top),width:Math.ceil(right)-Math.floor(left),height:Math.ceil(bottom)-Math.floor(top)};
     }).catch(()=>null);
-    s.refs.set(id,{handle,info,href,external,picker});fields.push({id,visualIndex:fields.length+1,viewportBounds:visual,tag:info.tag,type:info.type,label:String(info.label).replace(/\s+/g,' ').trim().slice(0,160),required:info.required,requiredHint:!!(info.required||info.ariaRequired||/^\s*\*/.test(info.label)),...(info.maxLength!==null?{maxLength:info.maxLength}:{}),...(buttonRole(info)?{buttonRole:buttonRole(info)}:{}),draft,toggle,attachment,...(picker?{filePickerPresentation:picker.kind,offlineSelectionOnly:true}:{}),dynamicControl:!!dynamicControl,follow:!!href||!!external,...(external?{externalOrigin:new URL(external).origin}:{}),inViewport:visual!==null,click:!!(s.dynamicDemo&&s.page.url()===fixture&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>['expand','nextStage','previousStage'].includes(e.id)))});
+    if(choice)await choice.dispose().catch(()=>{});
+    s.refs.set(id,{handle,info,href,external,picker,choicePresentation:!!choice});fields.push({id,visualIndex:fields.length+1,viewportBounds:visual,tag:info.tag,type:info.type,label:String(info.label).replace(/\s+/g,' ').trim().slice(0,160),required:info.required,requiredHint:!!(info.required||info.ariaRequired||/^\s*\*/.test(info.label)),...(info.maxLength!==null?{maxLength:info.maxLength}:{}),...(buttonRole(info)?{buttonRole:buttonRole(info)}:{}),draft,toggle,attachment,...(picker?{filePickerPresentation:picker.kind,offlineSelectionOnly:true}:{}),...(choice?{choicePresentation:'associated_label'}:{}),dynamicControl:!!dynamicControl,follow:!!href||!!external,...(external?{externalOrigin:new URL(external).origin}:{}),inViewport:visual!==null,click:!!(s.dynamicDemo&&s.page.url()===fixture&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>['expand','nextStage','previousStage'].includes(e.id)))});
    }
   }finally{for(const h of nodes)if(![...s.refs.values()].some(r=>r.handle===h))await h.dispose().catch(()=>{})}
   return {session:s.id,snapshot:s.snapshot,demo:s.demo,draftMode:s.draftMode,dynamicDraft:!!s.dynamicDraft,stagedOffline:!!s.stagedOffline,...(s.renderFirst?{renderFirst:true}:{}),tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),title:await s.page.title(),status:s.status,outcome:pageOutcome(s.status),resourceDiagnostics:s.resources.snapshot(),...(rendering?{rendering}:{}),text:(await s.page.locator('body').evaluate(body=>{let text=body.innerText;for(const e of body.querySelectorAll('[contenteditable],[role=textbox]')){const value=e.innerText;if(value)text=text.split(value).join('[editable text]');}return text.slice(0,5000)})),elements:fields};
@@ -468,7 +483,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(sensitiveField(r.info)||r.info.tag!=='input'||!['checkbox','radio'].includes(r.info.type)||(!checked&&r.info.type==='radio'))throw Error('Not an eligible toggle');
   const current=await r.handle.evaluate(e=>({connected:e.isConnected,type:e.type,disabled:e.disabled,readOnly:e.readOnly,checked:e.checked}));
   if(!current.connected||current.disabled||current.readOnly||current.type!==r.info.type)throw Error('Control changed');
-  if(current.checked!==checked){if(s.localView||s.dynamicDraft)s.stagedOffline=true;s.visualAssetsFrozen=true;await r.handle.click({timeout:5000})}
+  if(current.checked!==checked){if(s.localView||s.dynamicDraft)s.stagedOffline=true;s.visualAssetsFrozen=true;if(r.choicePresentation){const labelHandle=await r.handle.evaluateHandle(visibleChoiceLabel);try{const label=labelHandle.asElement();if(!label)throw new StaleReferenceError('Choice label changed');await label.click({timeout:5000})}finally{await labelHandle.dispose().catch(()=>{})}}else await r.handle.click({timeout:5000})}
   if(await r.handle.evaluate(e=>e.checked)!==checked)throw Error('Click did not set requested state');
   return {...await inspect(s),checked};
  }),
