@@ -519,8 +519,8 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
    try{await r.handle.click({timeout:5000})}catch{}
    await Promise.race([completion,new Promise(resolve=>{timer=setTimeout(resolve,18000)})]);
   }finally{
-   clearTimeout(timer);permit.cancel();s.ajaxExecution=null;
-   s.lastSubmission=ledger.record(entry.id,{attempted:ex.attempted,httpStatus:ex.httpStatus,blockedReason:!ex.attempted&&permit.rejected()?'submission_payload_mismatch':undefined});
+   clearTimeout(timer);const mismatch=permit.rejected();permit.cancel();s.ajaxExecution=null;
+   s.lastSubmission=ledger.record(entry.id,{attempted:ex.attempted,httpStatus:ex.httpStatus,blockedReason:!ex.attempted&&mismatch?'submission_payload_mismatch':undefined});
    s.ajaxEvidence={id:entry.id,mime:ex.mime,responseObserved:Number.isInteger(ex.httpStatus),transport:'ajax'};
   }
   return {...s.lastSubmission,transport:'ajax',requiresReceiptReview:true};
