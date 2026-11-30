@@ -21,3 +21,9 @@ test('reviewed Angular application expansion is exact and never permits a form-a
  for(const url of [page+'?x=1',page+'#apply','https://www.comeet.co/jobs/98.008/5E.A6A-69.40C/apply','https://www.comeet.com/account/'])assert.equal(dynamicControlKind(info,url),null);
  assert.equal(dynamicControlKind({...info,type:'button'},page),'explicit_non_submit');
 });
+
+test('visible ARIA listbox options are local non-submission controls only',()=>{
+ const info={tag:'div',role:'option',inListbox:true,safeOption:true,connected:true,label:'Colombia'};
+ assert.equal(dynamicControlKind(info,'https://example.org/form'),'offline_listbox_option');
+ for(const patch of [{tag:'a'},{tag:'input'},{inListbox:false},{safeOption:false},{role:'menuitem'},{disabled:true},{override:true},{connected:false},{label:''}])assert.equal(dynamicControlKind({...info,...patch},'https://example.org/form'),null);
+});
