@@ -3,7 +3,7 @@ import {filePickerPresentation} from './file-picker-presentation.mjs';
 import {formSnapshotNodes} from './form-snapshot-order.mjs';
 import {buttonRole,dynamicControlKind} from './form-control-diagnostics.mjs';
 import {localWorkSites,localWorkRequestAllowed} from './local-work-sites.mjs';
-import {humanVerificationVisible} from './human-verification.mjs';
+import {humanVerificationVisible,verificationDependencyBlocked,draftReadiness} from './human-verification.mjs';
 import {validateFileSelection} from './form-attachment-policy.mjs';
 import {observeRenderSafely} from './render-readiness.mjs';
 import {allowRenderAsset,reviewedBundleResponseOK,bootstrapPageURL,anonymousBootstrapRead,anonymousBootstrapResponseOK} from './dynamic-asset-policy.mjs';
@@ -111,6 +111,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
  }
  async function submissionPlan(s,ref,element){
   await assertSafePage(s);
+  if(!s.demo&&verificationDependencyBlocked(s.resources.snapshot()))throw new StaleReferenceError('Verification dependency blocked');
   if(s.localView||!s.draftMode&&!s.demo||s.dynamicDemo||s.handoff||s.humanAuth||s.status!==200)throw new StaleReferenceError('Draft required');
   if(s.dynamicDraft){s.stagedOffline=true;s.visualAssetsFrozen=true;}
   const r=findRef(ref,s.snapshot,s.refs,element);
@@ -522,7 +523,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
    const requiredHint=e.required||e.getAttribute('aria-required')==='true'||/^\s*\*/.test(e.getAttribute('aria-label')||label);
    return {required:e.required,requiredHint,filled:e.type==='checkbox'||e.type==='radio'?e.checked:e.type==='file'?e.files.length>0:!!e.value.trim(),valid:e.validity.valid};
   }),s.dynamicDemo);
-  return {session:s.id,demo:s.demo,fields,ready:fields.length>0&&fields.every(f=>f.valid&&(!f.requiredHint||f.filled)),submitted:false};
+  return {session:s.id,demo:s.demo,fields,...draftReadiness(fields,!s.demo&&verificationDependencyBlocked(s.resources.snapshot())),submitted:false};
  }),
  capture:(id)=>run(id,async s=>{
   if(!s.demo)throw Error('Capture limited to offline fixture');
