@@ -58,3 +58,14 @@ test('universal toggle accepts only exact radio or checkbox state and requires v
  q.claim(j.id);q.finish(j.id,{status:'completed',results:[{op:'toggle',ok:true,verified:true}]});
  assert.equal(q.status(j.id).status,'completed');
 });
+
+test('supervised inspection and action work on a user-selected HTTPS site outside the automatic public catalog',()=>{
+ const q=createDirectQueue();
+ const job=q.enqueue('https://arbitrary-user-selected.example');
+ q.claim(job.id);
+ q.finish(job.id,{status:'completed',results:[{op:'inspect',snapshot:sharedSnapshot,elements:[{id:0,tag:'input',type:'text',label:'Project title'}]}]});
+ const action=q.action({source:job.id,element:0,op:'fill',value:'Synthetic draft'});
+ assert.equal(action.origin,'https://arbitrary-user-selected.example');
+ assert.equal(q.pending().length,0);
+ assert.equal(q.pending({supervised:true})[0].id,action.id);
+});
