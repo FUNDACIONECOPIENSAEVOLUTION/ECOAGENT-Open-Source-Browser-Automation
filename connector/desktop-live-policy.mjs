@@ -16,3 +16,11 @@ export function resolveDraftOption(options,requested,{multiple=false}={}){
  if(matches.length!==1||matches[0].disabled||!Number.isInteger(matches[0].index)||typeof matches[0].value!=='string'||!matches[0].value)throw new StaleReferenceError('Select option unavailable');
  return {index:matches[0].index,label:matches[0].label,value:matches[0].value};
 }
+
+// Reuse the existing anonymous read renderer only when an untouched public
+// dynamic form failed to initialize. Never retry authentication, CAPTCHA,
+// access-denied pages, edits or a submission.
+export function canRenderFirstDraft({dynamicDraft=false,localView=false,stagedOffline=false,manual=false,verificationBlocked=false,initial}={}){
+ const r=initial?.rendering;
+ return dynamicDraft&&!localView&&!stagedOffline&&!manual&&!verificationBlocked&&initial?.status===200&&!initial.blocked&&r?.state==='dependencies_blocked'&&r.editableFields===0&&r.fileInputs===0&&r.nativeSubmit===0;
+}
