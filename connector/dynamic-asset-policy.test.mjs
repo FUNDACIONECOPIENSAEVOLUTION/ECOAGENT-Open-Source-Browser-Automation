@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {versionedStaticAsset,approvedStaticDependency,allowRenderAsset,reviewedDraftBootstrapAsset,reviewedBundleResponseOK,bootstrapPageURL} from './dynamic-asset-policy.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {versionedStaticAsset,approvedStaticDependency,allowRenderAsset,reviewedDraftBootstrapAsset,reviewedBundleResponseOK,bootstrapPageURL,anonymousBootstrapRead,anonymousBootstrapResponseOK} from './dynamic-asset-policy.mjs';
 const origin='https://www.comeet.com';
 test('allow cache-busted static resources on the same origin only',()=>{assert.equal(versionedStaticAsset(origin+'/app.js?v=1.2.3',origin,'GET','script'),true);assert.equal(versionedStaticAsset(origin+'/style.css?hash=abcd1234',origin,'GET','stylesheet'),true);for(const [url,method,type] of [[origin+'/app.js?token=secret','GET','script'],[origin+'/app.js?v=1','POST','script'],[origin+'/form?v=1','GET','document'],[origin+'/api.js?v=1','GET','xhr'],['https://cdn.other.com/app.js?v=1','GET','script'],['https://127.0.0.1/app.js?v=1','GET','script'],[origin+'/app.js?v=https%3A%2F%2Fother.com','GET','script'],[origin+'/app.js?v=1#fragment','GET','script']])assert.equal(versionedStaticAsset(url,origin,method,type),false)});
 
@@ -75,4 +75,16 @@ test('direct reviewed public application reuses careers bootstrap on its own ori
  assert.equal(allowRenderAsset({...base,raw:site+'/common/css/career.css?rc-315-10',type:'stylesheet'}),true);
  for(const patch of [{pageURL:site+'/account/'},{pageURL:pageURL+'?token=x'},{method:'POST'},{type:'document'},{type:'xhr'},{stagedOffline:true},{humanAuth:true},{raw:base.raw+'&token=x'}])assert.equal(allowRenderAsset({...base,...patch}),false);
  assert.equal(reviewedBundleResponseOK(base.raw,'script','text/html'),false);
+});
+
+test('anonymous form initialization is bounded to reviewed same-origin GETs before editing',()=>{
+ const site='https://www.comeet.co',pageURL=site+'/jobs/98.008/5E.A6A-69.40C/apply';
+ const base={raw:site+'/common/questionnaires?version=315',origin:site,method:'GET',type:'xhr',pageURL,dynamicDraft:true};
+ assert.equal(anonymousBootstrapRead(base),true);
+ assert.equal(anonymousBootstrapRead({...base,type:'script',raw:site+'/common/public-widget.js'}),true);
+ for(const patch of [{raw:site+'/common/questionnaires?token=x'},{raw:site+'/common/questionnaires?email=a'},{raw:site+'/common/questionnaires?version=1&version=2'},{raw:site+'/api/submit'},{raw:site+'/auth'},{raw:site+'/api/upload'},{raw:site+'/api/update'},{raw:site+'/common/questionnaires?version=https%3A%2F%2Fother.com'},{raw:'https://other.com/x'},{raw:site+'/common/x#frag'},{method:'POST'},{body:Buffer.from('x')},{type:'document'},{pageURL:site+'/account/'},{dynamicDraft:false},{stagedOffline:true},{visualAssetsFrozen:true},{humanAuth:true},{handoff:true},{localInteraction:true},{authenticatedPreviewBlocked:true}])assert.equal(anonymousBootstrapRead({...base,...patch}),false);
+ assert.equal(anonymousBootstrapResponseOK('xhr','application/json; charset=utf-8'),true);
+ assert.equal(anonymousBootstrapResponseOK('script','text/javascript'),true);
+ assert.equal(anonymousBootstrapResponseOK('script','text/html'),false);
+ assert.equal(anonymousBootstrapResponseOK('xhr','application/octet-stream'),false);
 });
