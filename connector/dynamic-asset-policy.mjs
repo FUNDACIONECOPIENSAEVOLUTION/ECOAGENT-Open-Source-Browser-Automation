@@ -90,3 +90,12 @@ export function reviewedBundleResponseOK(raw,type,contentType){
   return /^(?:application|text)\/(?:javascript|ecmascript|x-javascript)(?:\s*;|$)/i.test(String(contentType||''));
  }catch{return false}
 }
+
+ // During initial navigation Chromium may not have committed the main frame URL.
+ // The pending URL is supplied only by an approved navigate() call and belongs
+ // to that exact page; never substitute it for a different committed document.
+export function bootstrapPageURL({frameURL,pendingURL,mainFrame,samePage}){
+ if(!mainFrame||!samePage)return '';
+ if(frameURL==='about:blank'||frameURL==='')return reviewedBootstrapPages.has(pendingURL)?pendingURL:'';
+ return reviewedBootstrapPages.has(frameURL)?frameURL:'';
+}
