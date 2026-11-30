@@ -22,10 +22,16 @@ export function reviewedDraftBootstrapAsset({raw,origin,method,type,pageURL,visu
   if(visualAssetsFrozen||!reviewedBootstrapPages.has(pageURL)||new URL(pageURL).origin!==origin||method!=='GET')return false;
   const u=publicURL(raw);
   if(u.origin!==origin||u.port||u.hash||u.search.length>512||!['script','stylesheet'].includes(type))return false;
-  if(!(type==='script'?/\.(js|mjs)$/i:/\.css$/i).test(u.pathname))return false;
+  const extension=(type==='script'?/\.(js|mjs)$/i:/\.css$/i).test(u.pathname);
+  // The public careers application uses bundled assets under /common/assets/.
+  // Permit only clean extensionless bundle names in that public directory.
+  const bundle=type==='script'&&/^\/common\/assets\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]{1,120}$/.test(u.pathname)&&u.pathname.length<=240;
+  if(!extension&&!bundle)return false;
   if(/(?:^|\/)(?:auth|login|logout|account|submit|upload|private)(?:\/|$)/i.test(u.pathname))return false;
   // Comeet's public careers CSS uses a bare release marker, not a key/value pair.
   if(type==='stylesheet'&&u.pathname==='/common/css/career.css'&&/^\?rc-\d{1,8}-\d{1,8}$/.test(u.search))return true;
+  if(/^\/common\/(?:assets|js|css)\//.test(u.pathname)&&/^\?rc-\d{1,8}-\d{1,8}$/.test(u.search))return true;
+  if(bundle)return !u.search||/^\?version=rc-\d{1,8}-\d{1,8}$/.test(u.search);
   const entries=[...u.searchParams];
   return entries.length<=6&&entries.every(([k,v])=>/^[a-zA-Z0-9_.-]{1,40}$/.test(k)&&!/(token|secret|auth|pass|session|cookie|email|credential|key|signature|user)/i.test(k)&&/^[a-zA-Z0-9_.-]{1,100}$/.test(v));
  }catch{return false}
@@ -73,4 +79,14 @@ export function allowRenderAsset({raw,origin,method,type,approved,demo=false,dra
  }
  if(dynamicDraft&&visualAssetsFrozen)return false;
  return (dynamicDraft&&(versionedStaticAsset(raw,origin,method,type)||reviewedDraftBootstrapAsset({raw,origin,method,type,pageURL,visualAssetsFrozen})))||approvedStaticDependency(raw,origin,method,type,approved);
+}
+
+// Extensionless reviewed scripts must actually be served as JavaScript.
+// A login page or JSON API cannot masquerade as a public bundle.
+export function reviewedBundleResponseOK(raw,type,contentType){
+ try{
+  const u=publicURL(raw);
+  if(u.origin!=='https://www.comeet.com'||type!=='script'||!/^\/common\/assets\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]{1,120}$/.test(u.pathname))return true;
+  return /^(?:application|text)\/(?:javascript|ecmascript|x-javascript)(?:\s*;|$)/i.test(String(contentType||''));
+ }catch{return false}
 }
