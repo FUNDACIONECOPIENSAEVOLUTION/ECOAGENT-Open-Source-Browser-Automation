@@ -13,7 +13,7 @@ function pageOperation(op,arg){
  const sensitive=e=>{const t=(e.getAttribute('type')||'').toLowerCase(),a=e.getAttribute('autocomplete')||'',n=[e.name,e.id,e.getAttribute('aria-label'),e.placeholder,...Array.from(e.labels||[]).map(l=>l.innerText)].join(' ');return /password|hidden|file/i.test(t)||/password|username|one-time-code|cc-|webauthn/i.test(a)||/password|passwd|contrase|otp|secret|token|verification.code|security.code|c[oó]digo de verificaci[oó]n|pin.code/i.test(n)};
  const authPage=()=>!!document.querySelector('input[type=password],input[autocomplete=one-time-code],input[autocomplete=current-password],input[autocomplete=new-password]');
  const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
- const label=e=>(e.getAttribute('aria-label')||Array.from(e.labels||[]).map(l=>{const c=l.cloneNode(true);c.querySelectorAll('input,select,textarea,button,script,style').forEach(n=>n.remove());return (c.textContent||'').replace(/\s+/g,' ').trim()}).join(' ').trim()||e.placeholder||e.innerText||e.name||'').trim().slice(0,160);
+ const label=e=>(e.getAttribute('aria-label')|| (e.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean).map(id=>document.getElementById(id)).filter(n=>n&&!n.matches('input,textarea,select,[contenteditable]')&&!n.querySelector('input,textarea,select,[contenteditable]')).map(n=>n.innerText).join(' ').trim()||Array.from(e.labels||[]).map(l=>{const c=l.cloneNode(true);c.querySelectorAll('input,select,textarea,button,script,style').forEach(n=>n.remove());return (c.textContent||'').replace(/\s+/g,' ').trim()}).join(' ').trim()||e.placeholder||e.innerText||e.name||'').trim().slice(0,160);
  if(authPage())return {ok:false,error:'Página de autenticación: usa Chrome manualmente y vuelve a inspeccionar.'};
  if(op==='scroll'){
   if(location.origin!==arg.origin||!['up','down'].includes(arg.direction))return {ok:false};
@@ -22,7 +22,17 @@ function pageOperation(op,arg){
  if(op==='inspect'){
   const elements=Array.from(document.querySelectorAll('a[href],button,input,textarea,select,[role=button]')).filter(e=>visible(e)&&!sensitive(e)).slice(0,100);
   const nonce=crypto.randomUUID();globalThis.__ecoagent={nonce,elements,href:location.href,createdAt:Date.now()};
-  return {ok:true,nonce,origin:location.origin,elements:elements.map((e,id)=>({id,tag:e.tagName.toLowerCase(),type:e.type||'',label:label(e)}))};
+  const viewport={width:Math.max(1,Math.floor(innerWidth)),height:Math.max(1,Math.floor(innerHeight)),scrollY:Math.max(0,Math.round(scrollY))};
+  const records=elements.map((e,id)=>{
+   const r=e.getBoundingClientRect(),x=Math.max(0,Math.floor(r.left)),y=Math.max(0,Math.floor(r.top)),right=Math.min(viewport.width,Math.ceil(r.right)),bottom=Math.min(viewport.height,Math.ceil(r.bottom));
+   const inViewport=right>x&&bottom>y;
+   return {id,tag:e.tagName.toLowerCase(),type:e.type||'',label:label(e),role:e.getAttribute('role')||'',required:e.required===true||e.getAttribute('aria-required')==='true',disabled:e.matches(':disabled,[aria-disabled=true]'),readOnly:e.readOnly===true,inViewport,...(inViewport?{bounds:{x,y,width:right-x,height:bottom-y}}:{}),...(Number.isInteger(e.maxLength)&&e.maxLength>=0?{maxLength:e.maxLength}:{}),...(e.tagName==='SELECT'?{options:Array.from(e.options).slice(0,20).map(o=>({label:o.label.slice(0,100),disabled:o.disabled||o.parentElement?.matches('optgroup:disabled')===true})),optionsTruncated:e.options.length>20}:{})};
+  });
+  const context=Array.from(document.querySelectorAll('h1,h2,h3,legend,form p')).filter(n=>visible(n)&&!n.closest('[contenteditable]')&&!n.querySelector('input,textarea,select,[contenteditable],iframe')).filter(n=>{const r=n.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight}).map(n=>n.innerText.trim().slice(0,240)).filter(Boolean).slice(0,12);
+  // Bound UTF-8 payload for the existing loopback response limit, retaining control IDs.
+  const view={ok:true,nonce,origin:location.origin,viewport,context,elements:records};
+  while(new TextEncoder().encode(JSON.stringify(view)).length>55000&&view.elements.length)view.elements.pop();
+  return view;
  }
  const state=globalThis.__ecoagent;
  if(!state||state.nonce!==arg.nonce||!Number.isInteger(arg.id))return {ok:false,error:'Inspección caducada'};
@@ -48,8 +58,9 @@ function pageOperation(op,arg){
  if(op==='fill'||op==='checkFill'){
   if(location.origin!==arg.origin||location.href!==arg.href||arg.label!==label(e))return {ok:false,error:'El destino o el campo cambió'};
   if(typeof arg.value!=='string'||arg.value.length>8000||!['INPUT','TEXTAREA','SELECT'].includes(e.tagName)||e.disabled||e.readOnly)return {ok:false,error:'Campo no editable'};
+  if(Number.isInteger(e.maxLength)&&e.maxLength>=0&&arg.value.length>e.maxLength)return {ok:false,error:'Longitud máxima excedida'};
   let expected=arg.value;
-  if(e.tagName==='SELECT'){if(e.multiple)return {ok:false,error:'Selección múltiple no admitida en este lote'};const option=Array.from(e.options).find(o=>o.label===arg.value||o.value===arg.value);if(!option)return {ok:false,error:'Opción no encontrada'};if(op==='checkFill')return {ok:true};e.value=option.value;expected=option.value}
+  if(e.tagName==='SELECT'){if(e.multiple)return {ok:false,error:'Selección múltiple no admitida en este lote'};const options=Array.from(e.options).filter(o=>o.label===arg.value||o.value===arg.value);if(options.length!==1||options[0].disabled||options[0].parentElement?.matches('optgroup:disabled'))return {ok:false,error:'Opción ausente, ambigua o deshabilitada'};const option=options[0];if(op==='checkFill')return {ok:true};e.value=option.value;expected=option.value}
   else {if(!['text','email','tel','url','number','search','date','textarea'].includes(e.type))return {ok:false,error:'Tipo no admitido'};if(op==='checkFill')return {ok:true};const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(e,arg.value)}
   e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));const verified=e.isConnected&&e.value===expected&&location.href===arg.href;if(arg.supervised)globalThis.__ecoagent=null;return {ok:verified,verified,...(!verified?{error:'El campo cambió o rechazó el valor'}:{})};
  }
@@ -127,7 +138,7 @@ async function executeJob(j){
   const [execution]=await chrome.scripting.executeScript({target:{tabId:target},func:pageOperation,args:['scroll',{origin:j.origin,direction:a.direction}]});
   const ok=execution?.result?.ok===true;results.push({op:'scroll',ok});snapshot=null;$('elements').replaceChildren();if(!ok)status='failed';continue;
  }
- if(a.op==='inspect'){const snap=await operate('inspect');if(!snap.ok||snap.origin!==j.origin)throw Error(snap.error||'Origen no coincide');results.push({op:'inspect',snapshot:snap.nonce,elements:snap.elements});continue}
+ if(a.op==='inspect'){const snap=await operate('inspect');if(!snap.ok||snap.origin!==j.origin)throw Error(snap.error||'Origen no coincide');results.push({op:'inspect',snapshot:snap.nonce,viewport:snap.viewport,context:snap.context,elements:snap.elements});continue}
  const args={id:a.element,nonce:a.snapshot,label:a.label,tag:a.tag,type:a.type,value:a.value,checked:a.checked,origin:j.origin,href:current.url,supervised:true};
  const check=await operate(a.op==='fill'?'checkFill':a.op==='toggle'?'checkToggle':'checkClick',args);if(!check?.ok)throw Error(check?.error||'Inspección compartida caducada');
  const message='Autorizar '+a.op+' en '+j.origin+'\n'+a.label+(a.op==='fill'?'\nValor: '+a.value+'\nLa página puede guardar cambios al editar.':a.op==='toggle'?'\nEstado solicitado: '+a.checked+'\nLa página puede guardar cambios.':'\nEl clic puede producir cambios. No autoriza envíos ni pagos.');
@@ -136,7 +147,7 @@ async function executeJob(j){
  const r=await operate(a.op,args);results.push({op:a.op,ok:r?.ok===true,...(['fill','toggle'].includes(a.op)?{verified:r?.verified===true}:{})});snapshot=null;$('elements').replaceChildren();if(!r?.ok){status='failed';break}
  }
  }catch(e){status='failed';results.push({error:e.message});$('status').textContent=e.message}
- finally{if(claimed){try{const share=confirm('¿Compartir con el cliente los resultados mostrados? Las etiquetas pueden contener datos privados.');$('result').textContent=JSON.stringify(results,null,2);await bridge('/v1/jobs/'+j.id+'/finish','POST',{status,results:share?results:[]});}catch(e){$('status').textContent=e.message}}busy=false;await loadJobs()}
+ finally{if(claimed){try{$('result').textContent=JSON.stringify(results,null,2);const share=confirm('¿Compartir los resultados de la pestaña con el cliente? Incluyen etiquetas, opciones y contexto visible, que pueden contener datos privados. Revisa el resultado local.');await bridge('/v1/jobs/'+j.id+'/finish','POST',{status,results:share?results:[]});}catch(e){$('status').textContent=e.message}}busy=false;await loadJobs()}
 }
 $('pending').onclick=()=>{if(!initializing&&!busy)loadJobs()};
 $('disconnect').onclick=async()=>{if(busy||initializing)return;busy=true;try{if(device)await nativeCredential({op:'forget'});else{const stored=await nativeCredential({op:'load'});if(stored.device)await nativeCredential({op:'forget'})}connectionEpoch++;device=null;lease=null;await chrome.storage.session.remove([sessionKey,deviceKey]);$('operatorKey').value='';$('jobs').replaceChildren();$('result').textContent='';$('connection').textContent='Desvinculado localmente';$('status').textContent='';}catch{$('status').textContent='No se confirmó la eliminación local; revoca desde Studio.'}finally{busy=false}};
