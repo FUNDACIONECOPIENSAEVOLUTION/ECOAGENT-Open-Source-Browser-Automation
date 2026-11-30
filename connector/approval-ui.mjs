@@ -72,7 +72,7 @@ domainStatus();refreshDomainRequest();setInterval(refreshDomainRequest,3000);ref
    try{
     if(['GET','POST'].includes(req.method)&&req.url==='/direct/v1/pending'){
      let report={};if(req.method==='POST'){let body='';for await(const c of req){body+=c;if(Buffer.byteLength(body)>2048)return send(413,{error:'Too large'})}if(body)report=JSON.parse(body)}
-     direct.observePoll(report);return send(200,{jobs:direct.pending()});
+     direct.observePoll(report);return send(200,{jobs:direct.pending({supervised:report.supervised===true})});
     }
     const m=/^\/direct\/v1\/jobs\/([a-f0-9-]{36})\/(claim|reject|finish)$/.exec(req.url);
     if(req.method!=='POST'||!m)return send(404,{error:'Not found'});
