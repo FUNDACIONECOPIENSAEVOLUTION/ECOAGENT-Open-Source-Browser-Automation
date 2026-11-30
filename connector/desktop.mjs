@@ -195,7 +195,7 @@ server.tool('ecoagent_submit_form','Execute one locally approved native POST for
 server.tool('ecoagent_submission_evidence','Capture bounded current response evidence after a submission attempt and save a verified 2xx text capture locally. HTTP success alone is not confirmation.',{session:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session})=>exclusive('ecoagent_submission_evidence',()=>live.submissionEvidence(session)));
 server.tool('ecoagent_receipt_download','Retrieve an exact same-origin document link on the current submission response; save bounded original bytes locally. Does not confirm an application.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:true},async({session,snapshot,element})=>exclusive('ecoagent_receipt_download',()=>live.receiptDownload(session,snapshot,element)));
 server.tool('ecoagent_submission_history','List persistent and current submission attempts without form values. Does not establish application confirmation.',{},{readOnlyHint:true,openWorldHint:false},async()=>exclusive('ecoagent_submission_history',async()=>submissionLedger.list().map(entry=>{if(entry.demo)return entry;try{const evidence=responseEvidenceMetadata(join(root,'local-config','receipts'),entry.id);return evidence?{...entry,responseEvidence:evidence}:entry}catch{return {...entry,responseEvidence:{requiresLocalReview:true,confirmed:false}}}})));
-server.tool('ecoagent_prepare_dynamic_control','Request local approval for an exact non-submit button in a dynamic draft. Network requests during click are blocked.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_prepare_dynamic_control',async()=>{
+server.tool('ecoagent_prepare_dynamic_control','Request local approval for an explicit non-submit button or exact reviewed public form expansion in a dynamic draft. Network requests during click are blocked.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_prepare_dynamic_control',async()=>{
  await ensureLocalUI();const plan=await live.dynamicControlPlan(args.session,args.snapshot,args.element);
  const digest=createHash('sha256').update(JSON.stringify(plan)).digest('hex');
  const description='Activate local draft control '+plan.label+' at '+plan.url;
@@ -203,7 +203,7 @@ server.tool('ecoagent_prepare_dynamic_control','Request local approval for an ex
  const a=approvals.request({session:args.session,action:'dynamic-control',description,digest});
  return {approval:a.id,state:a.state,expires:a.expires,target:plan};
 }));
-server.tool('ecoagent_click_dynamic_control','Activate exact locally approved non-submit button and refresh snapshot; no external submission.',{...liveRef,approval:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_click_dynamic_control',async()=>{
+server.tool('ecoagent_click_dynamic_control','Activate exact locally approved non-submit control or reviewed offline form expansion and refresh snapshot; no external submission.',{...liveRef,approval:sessionId},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_click_dynamic_control',async()=>{
  const plan=await live.dynamicControlPlan(args.session,args.snapshot,args.element);
  const digest=createHash('sha256').update(JSON.stringify(plan)).digest('hex');
  approvals.consume(args.approval,{session:args.session,action:'dynamic-control',digest});
