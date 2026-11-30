@@ -1,0 +1,32 @@
+name: Official Playwright MCP interoperability
+on:
+  pull_request:
+    paths:
+      - 'connector/upstream-playwright-smoke.mjs'
+      - '.github/workflows/playwright-interop.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install existing MCP SDK
+        working-directory: connector
+        run: npm install --ignore-scripts
+      - name: Install pinned official MCP in separate directory
+        run: |
+          mkdir -p tools/playwright-mcp
+          printf '%s\n' '{"name":"ecoagent-upstream-benchmark","version":"1.0.0","private":true}' > tools/playwright-mcp/package.json
+          npm install --prefix tools/playwright-mcp --ignore-scripts --save-exact @playwright/mcp@0.0.86
+          npm audit --prefix tools/playwright-mcp --omit=dev --audit-level=high
+      - name: Verify Chrome and run isolated synthetic fixture
+        run: |
+          google-chrome --version
+          node --check connector/upstream-playwright-smoke.mjs
+          node connector/upstream-playwright-smoke.mjs
