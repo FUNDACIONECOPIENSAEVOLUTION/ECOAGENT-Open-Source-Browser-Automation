@@ -182,6 +182,7 @@ server.tool('ecoagent_attach_documents','Select approved exact files in a draft 
  approvals.consume(args.approval,{session:args.session,action:'document-attach',digest:p.digest});
  const docs=[];try{for(const id of args.documents)docs.push(vault.get(id));return await live.attachDocuments(args.session,args.snapshot,args.element,docs)}finally{for(const d of docs)d.buffer.fill(0)}
 }));
+server.tool('ecoagent_probe_submission','Offline diagnostic: click an inspected dynamic submit button while blocking every network request. Returns only bounded AJAX request metadata, not body or approval. May change the local draft; never sends.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,snapshot,element})=>exclusive('ecoagent_probe_submission',()=>live.probeSubmission(session,snapshot,element)));
 server.tool('ecoagent_prepare_submission','Prepare exact native POST form for one local approval; no submission. Dynamic drafts must match the authorized request body. Only authorized applications.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_prepare_submission',async()=>{
  await ensureLocalUI();const plan=await live.submissionPlan(args.session,args.snapshot,args.element);
  const digest=createHash('sha256').update(JSON.stringify(plan)).digest('hex');
