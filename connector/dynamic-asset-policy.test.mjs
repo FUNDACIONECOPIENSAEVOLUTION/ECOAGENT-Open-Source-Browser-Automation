@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {versionedStaticAsset,approvedStaticDependency,allowRenderAsset,reviewedDraftBootstrapAsset,reviewedBundleResponseOK} from './dynamic-asset-policy.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {versionedStaticAsset,approvedStaticDependency,allowRenderAsset,reviewedDraftBootstrapAsset,reviewedBundleResponseOK,bootstrapPageURL} from './dynamic-asset-policy.mjs';
 const origin='https://www.comeet.com';
 test('allow cache-busted static resources on the same origin only',()=>{assert.equal(versionedStaticAsset(origin+'/app.js?v=1.2.3',origin,'GET','script'),true);assert.equal(versionedStaticAsset(origin+'/style.css?hash=abcd1234',origin,'GET','stylesheet'),true);for(const [url,method,type] of [[origin+'/app.js?token=secret','GET','script'],[origin+'/app.js?v=1','POST','script'],[origin+'/form?v=1','GET','document'],[origin+'/api.js?v=1','GET','xhr'],['https://cdn.other.com/app.js?v=1','GET','script'],['https://127.0.0.1/app.js?v=1','GET','script'],[origin+'/app.js?v=https%3A%2F%2Fother.com','GET','script'],[origin+'/app.js?v=1#fragment','GET','script']])assert.equal(versionedStaticAsset(url,origin,method,type),false)});
 
@@ -36,4 +36,12 @@ test('reviewed public bundle paths accept release markers without allowing API o
  assert.equal(reviewedBundleResponseOK(base.raw,'script','application/javascript; charset=UTF-8'),true);
  assert.equal(reviewedBundleResponseOK(base.raw,'script','text/html'),false);
  assert.equal(reviewedBundleResponseOK(base.raw,'script','application/json'),false);
+});
+
+test('initial navigation bootstrap remains bound to the reviewed main frame and page',()=>{
+ const url=origin+'/jobs/tripleten/98.008/ai-automation-teaching-experts/5E.A6A-69.40C';
+ const base={frameURL:'about:blank',pendingURL:url,mainFrame:true,samePage:true};
+ assert.equal(bootstrapPageURL(base),url);
+ assert.equal(bootstrapPageURL({...base,frameURL:url,pendingURL:''}),url);
+ for(const patch of [{mainFrame:false},{samePage:false},{frameURL:origin+'/account/'},{pendingURL:origin+'/account/'},{frameURL:'https://www.comeet.co/jobs/98.008/5E.A6A-69.40C/apply'},{pendingURL:url+'?token=x'}])assert.equal(bootstrapPageURL({...base,...patch}),'');
 });
