@@ -117,7 +117,17 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
    const form=e.form;
    if(!e.isConnected||e.disabled||e.type!=='submit'||!form)return {blocked:'Submission control unavailable'};
    if(!form.checkValidity())return {blocked:'Submission form invalid'};
-   if(e.hasAttribute('formaction')||e.hasAttribute('formmethod')||e.hasAttribute('formenctype')||e.hasAttribute('formtarget')||form.noValidate||e.formNoValidate||form.target&&form.target!=='_self')return {blocked:'Unsupported submission target'};
+   // The reviewed Awesome Foundation form declares novalidate itself.
+   // Keep explicit checkValidity, required hints, exact destination and chapter binding;
+   // never set novalidate, modify anti-abuse fields, or override site submission handlers.
+   const awesomeForm=form.noValidate&&location.href==='https://www.awesomefoundation.org/en/submissions/new?chapter=conservationandclimate'&&form.id==='new_project'&&form.action==='https://www.awesomefoundation.org/en/submissions'&&form.method==='post'&&form.enctype==='multipart/form-data'&&Array.from(form.elements).some(x=>x.type==='hidden'&&x.name==='chapter'&&x.value==='conservationandclimate');
+   if(e.hasAttribute('formaction')||e.hasAttribute('formmethod')||e.hasAttribute('formenctype')||e.hasAttribute('formtarget')||(form.noValidate&&!awesomeForm)||e.formNoValidate||form.target&&form.target!=='_self')return {blocked:'Unsupported submission target'};
+   if(awesomeForm){
+    for(const name of ['project[name]','project[email]','project[title]','project[about_project]','project[use_for_money]','project[about_me]']){
+     const fields=Array.from(form.elements).filter(x=>x.name===name&&!x.disabled&&['INPUT','TEXTAREA'].includes(x.tagName));
+     if(fields.length!==1||!fields[0].value.trim()||!fields[0].checkValidity()||(fields[0].maxLength>=0&&fields[0].value.length>fields[0].maxLength))return {blocked:'Submission required fields incomplete'};
+    }
+   }
    // Some public sites indicate required fields only in their labels or ARIA.
    for(const field of Array.from(form.elements)){
     if(field.disabled||!['INPUT','TEXTAREA','SELECT'].includes(field.tagName)||['hidden','submit','reset','button','image'].includes(field.type)||!field.getClientRects().length)continue;
