@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {versionedStaticAsset,approvedStaticDependency,allowRenderAsset,reviewedDraftBootstrapAsset} from './dynamic-asset-policy.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {versionedStaticAsset,approvedStaticDependency,allowRenderAsset,reviewedDraftBootstrapAsset,reviewedBundleResponseOK} from './dynamic-asset-policy.mjs';
 const origin='https://www.comeet.com';
 test('allow cache-busted static resources on the same origin only',()=>{assert.equal(versionedStaticAsset(origin+'/app.js?v=1.2.3',origin,'GET','script'),true);assert.equal(versionedStaticAsset(origin+'/style.css?hash=abcd1234',origin,'GET','stylesheet'),true);for(const [url,method,type] of [[origin+'/app.js?token=secret','GET','script'],[origin+'/app.js?v=1','POST','script'],[origin+'/form?v=1','GET','document'],[origin+'/api.js?v=1','GET','xhr'],['https://cdn.other.com/app.js?v=1','GET','script'],['https://127.0.0.1/app.js?v=1','GET','script'],[origin+'/app.js?v=https%3A%2F%2Fother.com','GET','script'],[origin+'/app.js?v=1#fragment','GET','script']])assert.equal(versionedStaticAsset(url,origin,method,type),false)});
 
@@ -26,4 +26,14 @@ test('observed Comeet career stylesheet accepts only bounded release marker befo
  const base={raw:origin+'/common/css/career.css?rc-315-10',origin,method:'GET',type:'stylesheet',pageURL:origin+'/jobs/tripleten/98.008/ai-automation-teaching-experts/5E.A6A-69.40C',draftMode:true,dynamicDraft:true,approved:[origin]};
  assert.equal(allowRenderAsset(base),true);
  for(const override of [{raw:origin+'/common/css/career.css?rc-315-10&token=secret'},{raw:origin+'/other.css?rc-315-10'},{raw:origin+'/common/css/career.css?rc-315-10#fragment'},{stagedOffline:true},{visualAssetsFrozen:true},{type:'document'},{method:'POST'},{pageURL:origin+'/account/'}])assert.equal(allowRenderAsset({...base,...override}),false);
+});
+
+test('reviewed public bundle paths accept release markers without allowing API or token requests',()=>{
+ const base={raw:origin+'/common/assets/angular-bundle?rc-315-0',origin,method:'GET',type:'script',pageURL:origin+'/jobs/tripleten/98.008/ai-automation-teaching-experts/5E.A6A-69.40C',draftMode:true,dynamicDraft:true,approved:[origin]};
+ assert.equal(allowRenderAsset(base),true);
+ assert.equal(allowRenderAsset({...base,raw:origin+'/common/assets/angular-bundle?version=rc-315-0'}),true);
+ for(const patch of [{raw:origin+'/api/bundle'},{raw:origin+'/common/assets/private/bundle'},{raw:origin+'/common/assets/bundle?token=abc'},{raw:origin+'/common/assets/bundle?rc-315-0&x=y'},{type:'fetch'},{method:'POST'},{stagedOffline:true},{visualAssetsFrozen:true},{pageURL:origin+'/login'}])assert.equal(allowRenderAsset({...base,...patch}),false);
+ assert.equal(reviewedBundleResponseOK(base.raw,'script','application/javascript; charset=UTF-8'),true);
+ assert.equal(reviewedBundleResponseOK(base.raw,'script','text/html'),false);
+ assert.equal(reviewedBundleResponseOK(base.raw,'script','application/json'),false);
 });
