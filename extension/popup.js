@@ -44,7 +44,7 @@ function pageOperation(op,arg){
   let expected=arg.value;
   if(e.tagName==='SELECT'){if(e.multiple)return {ok:false,error:'Selección múltiple no admitida en este lote'};const option=Array.from(e.options).find(o=>o.label===arg.value||o.value===arg.value);if(!option)return {ok:false,error:'Opción no encontrada'};if(op==='checkFill')return {ok:true};e.value=option.value;expected=option.value}
   else {if(!['text','email','tel','url','number','search','date','textarea'].includes(e.type))return {ok:false,error:'Tipo no admitido'};if(op==='checkFill')return {ok:true};const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(e,arg.value)}
-  e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));const verified=e.isConnected&&e.value===expected&&location.href===arg.href;return {ok:verified,verified,...(!verified?{error:'El campo cambió o rechazó el valor'}:{})};
+  e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));const verified=e.isConnected&&e.value===expected&&location.href===arg.href;if(arg.supervised)globalThis.__ecoagent=null;return {ok:verified,verified,...(!verified?{error:'El campo cambió o rechazó el valor'}:{})};
  }
  return {ok:false,error:'Operación no admitida'};
 }
@@ -101,7 +101,7 @@ async function bridge(path,method='GET',body){
  if(!/^[a-f0-9]{64}$/.test(key))throw Error('Introduce la clave temporal de Studio');
  const r=await fetch('http://127.0.0.1:8793/direct'+path,{method,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},cache:'no-store',redirect:'error',...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok){if(r.status===401){lease=null;await chrome.storage.session.remove(sessionKey);$('operatorKey').value='';}throw Error(d.error||'Error de puente');}if(epoch!==connectionEpoch)throw Error('Sesión desvinculada');return d;
 }
-async function loadJobs(){try{const epoch=connectionEpoch;const key=$('operatorKey').value.trim();const d=await bridge('/v1/pending','POST',{version:chrome.runtime.getManifest().version});if(epoch!==connectionEpoch)return;if(!device)await chrome.storage.session.set({[sessionKey]:key});if(epoch!==connectionEpoch)return;$('connection').textContent=device?'Conectado · dispositivo permanente':'Conectado · sesión temporal';$('jobs').replaceChildren();for(const j of d.jobs){
+async function loadJobs(){try{const epoch=connectionEpoch;const key=$('operatorKey').value.trim();const d=await bridge('/v1/pending','POST',{version:chrome.runtime.getManifest().version,supervised:true});if(epoch!==connectionEpoch)return;if(!device)await chrome.storage.session.set({[sessionKey]:key});if(epoch!==connectionEpoch)return;$('connection').textContent=device?'Conectado · dispositivo permanente':'Conectado · sesión temporal';$('jobs').replaceChildren();for(const j of d.jobs){
  const item=document.createElement('div');item.className='item';const t=document.createElement('pre');t.textContent=JSON.stringify({origin:j.origin,steps:j.steps},null,2);item.append(t);
  const accept=document.createElement('button');accept.textContent='Revisar y ejecutar';accept.onclick=()=>executeJob(j);item.append(accept);
  const reject=document.createElement('button');reject.textContent='Rechazar';reject.onclick=async()=>{try{await bridge('/v1/jobs/'+j.id+'/reject','POST');await loadJobs()}catch(e){$('status').textContent=e.message}};item.append(reject);$('jobs').append(item)
