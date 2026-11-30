@@ -16,7 +16,7 @@ export function createDirectQueue({clock=Date.now,ttl=300000,limit=20}={}){
   const p=lastPoll, fresh=p&&clock()-p.at<=90000;
   let reason='awaiting_extension';
   if(j.status==='pending'){
-   if(['fill','click'].includes(j.steps[0].op))reason='awaiting_local_action_review';
+   if(['fill','click','toggle'].includes(j.steps[0].op))reason='awaiting_local_action_review';
    else if(!allowedOrigins.includes(j.origin))reason='outside_automatic_scope';
    else if(fresh){
     if(!p.scope)reason='local_scope_unreported';
@@ -40,16 +40,16 @@ export function createDirectQueue({clock=Date.now,ttl=300000,limit=20}={}){
   health(){clean();const p=lastPoll;const fresh=!!p&&clock()-p.at<=90000;return {pollState:!p?'not_observed':fresh?'recent':'stale',lastPollAt:p?.at??null,extensionVersion:p?.version??null,workScope:p?.scope??null,inspectPublic:p?.inspectPublic??false,backgroundOpen:p?.backgroundOpen??false,multiOrigin:p?.multiOrigin??false,visible:p?.visible??false,pending:[...jobs.values()].filter(j=>j.status==='pending').length,running:[...jobs.values()].filter(j=>j.status==='running').length,expired:expired.size};},
   authenticate(value){const a=Buffer.from(typeof value==='string'?value:''),b=Buffer.from('Bearer '+key);return a.length===b.length&&timingSafeEqual(a,b)},
   enqueue(origin,direction){clean();const v=validateJob({origin,steps:[{op:'inspect'}]});if(direction!==undefined){if(!['up','down'].includes(direction))throw Error('Invalid scroll direction');v.steps=[{op:'scroll',direction}];}if(new URL(v.origin).protocol!=='https:')throw Error('HTTPS required');if(jobs.size>=limit)throw Error('Queue full');const j={id:randomUUID(),...v,status:'pending',requestedAt:clock(),expires:clock()+ttl};jobs.set(j.id,j);return summary(j)},
-  action({source,element,op,value}){
+  action({source,element,op,value,checked}){
    clean();const inspected=get(source),snapshot=inspected.result?.[0];
    if(inspected.status!=='completed'||inspected.steps[0].op!=='inspect'||!uuid(snapshot?.snapshot)||inspected.usedForAction||clock()-inspected.finishedAt>120000)throw Error('Fresh shared local inspection required');
-   if(!Number.isInteger(element)||element<0||element>=100||!['fill','click'].includes(op))throw Error('Invalid action');
+   if(!Number.isInteger(element)||element<0||element>=100||!['fill','click','toggle'].includes(op))throw Error('Invalid action');
    const matches=snapshot.elements.filter(e=>e.id===element);
    if(matches.length!==1)throw Error('Exact element required');
    const e=matches[0];if(!e.label.trim()||sensitiveLabel(e.label))throw Error('Sensitive or consequential control requires manual handling');
-   if(op==='fill'&&(!editable(e)||typeof value!=='string'||value.length>8000)||op==='click'&&(!clickAllowed(e)||value!==undefined))throw Error('Unsupported control');
+   if(op==='fill'&&(!editable(e)||typeof value!=='string'||value.length>8000||checked!==undefined)||op==='click'&&(!clickAllowed(e)||value!==undefined||checked!==undefined)||op==='toggle'&&(e.tag!=='input'||!['radio','checkbox'].includes(e.type)||typeof checked!=='boolean'||e.type==='radio'&&!checked||value!==undefined))throw Error('Unsupported control');
    if(jobs.size>=limit)throw Error('Queue full');
-   const step={op,element,snapshot:snapshot.snapshot,label:e.label,tag:e.tag,type:e.type,...(op==='fill'?{value}:{})};
+   const step={op,element,snapshot:snapshot.snapshot,label:e.label,tag:e.tag,type:e.type,...(op==='fill'?{value}:op==='toggle'?{checked}:{})};
    const j={id:randomUUID(),origin:inspected.origin,steps:[step],status:'pending',requestedAt:clock(),expires:Math.min(clock()+ttl,inspected.finishedAt+120000)};
    inspected.usedForAction=true;jobs.set(j.id,j);return summary(j);
   },
@@ -57,10 +57,10 @@ export function createDirectQueue({clock=Date.now,ttl=300000,limit=20}={}){
   open(url){clean();const u=readURL(url);if(jobs.size>=limit)throw Error('Queue full');const j={id:randomUUID(),origin:u.origin,steps:[{op:'open',url:u.href}],status:'pending',requestedAt:clock(),expires:clock()+ttl};jobs.set(j.id,j);return summary(j)},
   activity(){clean();return [...[...jobs.values()].map(j=>({id:j.id,origin:j.origin,operation:j.steps[0].op,status:j.status,expires:j.expires,diagnostic:diagnostic(j)})),...[...expired.values()].map(({id,origin,operation,status,expires,diagnostic})=>({id,origin,operation,status,expires,diagnostic}))].sort((a,b)=>b.diagnostic.requestedAt-a.diagnostic.requestedAt)},
   cancelPending(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='cancelled';j.finishedAt=clock();if(j.steps[0].op==='fill')delete j.steps[0].value;return {ok:true}},
-  pending({supervised=false}={}){clean();return [...jobs.values()].filter(j=>j.status==='pending'&&(supervised||!['fill','click'].includes(j.steps[0].op))).map(({id,origin,steps})=>({id,origin,steps}))},
+  pending({supervised=false}={}){clean();return [...jobs.values()].filter(j=>j.status==='pending'&&(supervised||!['fill','click','toggle'].includes(j.steps[0].op))).map(({id,origin,steps})=>({id,origin,steps}))},
   status(id){clean();return expired.get(id)||summary(get(id))},
   claim(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='running';j.claimedAt=clock();return {ok:true}},
   reject(id){const j=get(id);if(j.status!=='pending')throw Error('Not pending');j.status='rejected';j.finishedAt=clock();if(j.steps[0].op==='fill')delete j.steps[0].value;return {ok:true}},
-  finish(id,input){const j=get(id);if(j.status!=='running')throw Error('Not running');if(!['completed','failed','cancelled'].includes(input?.status)||!Array.isArray(input.results)||input.results.length>1)throw Error('Invalid result');const x=input.results[0];let result=[];if(x&&x.op==='open'&&j.steps[0].op==='open'&&typeof x.ok==='boolean'){result=[{op:'open',ok:x.ok}]}else if(x&&x.op==='scroll'&&j.steps[0].op==='scroll'&&typeof x.ok==='boolean'){result=[{op:'scroll',ok:x.ok}]}else if(x&&['fill','click'].includes(x.op)&&x.op===j.steps[0].op){result=[{op:x.op,ok:x.ok===true,...(x.op==='fill'?{verified:x.verified===true}:{})}]}else if(x&&x.op==='inspect'&&j.steps[0].op==='inspect'&&Array.isArray(x.elements)){result=[{op:'inspect',...(uuid(x.snapshot)?{snapshot:x.snapshot}:{}),elements:x.elements.slice(0,100).map(e=>({id:Number.isInteger(e.id)?e.id:-1,tag:String(e.tag||'').slice(0,20),type:String(e.type||'').slice(0,30),label:String(e.label||'').slice(0,160),...safeLink(e,j.origin),...externalOrigin(e)}))}]}const verified=result.length===1&&(j.steps[0].op==='inspect'?result[0].op==='inspect':result[0].ok===true&&(j.steps[0].op!=='fill'||result[0].verified===true));j.status=input.status==='completed'&&!verified?'failed':input.status;j.finishedAt=clock();j.result=result;if(j.steps[0].op==='fill')delete j.steps[0].value;return {ok:true}}
+  finish(id,input){const j=get(id);if(j.status!=='running')throw Error('Not running');if(!['completed','failed','cancelled'].includes(input?.status)||!Array.isArray(input.results)||input.results.length>1)throw Error('Invalid result');const x=input.results[0];let result=[];if(x&&x.op==='open'&&j.steps[0].op==='open'&&typeof x.ok==='boolean'){result=[{op:'open',ok:x.ok}]}else if(x&&x.op==='scroll'&&j.steps[0].op==='scroll'&&typeof x.ok==='boolean'){result=[{op:'scroll',ok:x.ok}]}else if(x&&['fill','click','toggle'].includes(x.op)&&x.op===j.steps[0].op){result=[{op:x.op,ok:x.ok===true,...(['fill','toggle'].includes(x.op)?{verified:x.verified===true}:{})}]}else if(x&&x.op==='inspect'&&j.steps[0].op==='inspect'&&Array.isArray(x.elements)){result=[{op:'inspect',...(uuid(x.snapshot)?{snapshot:x.snapshot}:{}),elements:x.elements.slice(0,100).map(e=>({id:Number.isInteger(e.id)?e.id:-1,tag:String(e.tag||'').slice(0,20),type:String(e.type||'').slice(0,30),label:String(e.label||'').slice(0,160),...safeLink(e,j.origin),...externalOrigin(e)}))}]}const verified=result.length===1&&(j.steps[0].op==='inspect'?result[0].op==='inspect':result[0].ok===true&&(!['fill','toggle'].includes(j.steps[0].op)||result[0].verified===true));j.status=input.status==='completed'&&!verified?'failed':input.status;j.finishedAt=clock();j.result=result;if(j.steps[0].op==='fill')delete j.steps[0].value;return {ok:true}}
  };
 }
