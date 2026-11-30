@@ -13,7 +13,7 @@ import {classifyReadError} from './navigation-diagnostics.mjs';
 import {launchBrowser} from './browser-engine.mjs';
 import {approvedAssetOrigins,origins,readURL,readReviewedNavigationURL,readViewURL,requestAllowed,pageOutcome,safeReadRedirect} from './desktop-policy.mjs';
 import {createResourceDiagnostics} from './resource-diagnostics.mjs';
-import {canDraft,validateDraft,findRef,StaleReferenceError,resolveDraftOption,normalizedOptionLabel} from './desktop-live-policy.mjs';
+import {canDraft,validateDraft,findRef,StaleReferenceError,resolveDraftOption,normalizedOptionLabel,canRenderFirstDraft} from './desktop-live-policy.mjs';
 import {sensitiveField} from '../privacy.mjs';
 import {createHash} from 'node:crypto';
 import {createPostPermit,submissionRedirect,createReceiptReadPermit} from './submission-permit.mjs';
@@ -260,7 +260,20 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     try{const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});try{if(res.status()>=300&&res.status()<400&&res.status()!==304){const next=safeReadRedirect(res.headers().location,req.url(),s.origin,res.status(),req.method());if(!next){s.resources.record('redirect_block',req.resourceType(),req.url());return await r.fulfill({status:403,contentType:'text/plain',body:'Read redirect blocked by origin or URL policy'})}let hops=0;for(let prev=req.redirectedFrom();prev;prev=prev.redirectedFrom())hops++;if(hops>=4)return await r.fulfill({status:508,contentType:'text/plain',body:'Read redirect limit reached'});return await r.fulfill({response:res,headers:{...res.headers(),location:next}})}return await r.fulfill({response:res})}finally{await res.dispose()}}catch(error){s.resources.record('upstream_error',req.resourceType(),req.url());if(req.isNavigationRequest()){const diagnostic=classifyReadError(error);await r.fulfill({status:diagnostic==='upstream_timeout'?504:502,contentType:'text/plain',body:'ECOAGENT read diagnostic: '+diagnostic}).catch(()=>r.abort().catch(()=>{}))}else await r.abort().catch(()=>{})}
    });
    await c.routeWebSocket('**/*',ws=>ws.close());
-   s.context=c;s.page=await c.newPage();s.tabs.push(s.page);c.on('page',p=>{if(!s.creating&&!s.tabs.includes(p))void p.close().catch(()=>{})});return await navigate(s,u.href);
+   s.context=c;s.page=await c.newPage();s.tabs.push(s.page);c.on('page',p=>{if(!s.creating&&!s.tabs.includes(p))void p.close().catch(()=>{})});const initial=await navigate(s,u.href);
+   if(!canRenderFirstDraft({dynamicDraft:s.dynamicDraft,localView:s.localView,stagedOffline:s.stagedOffline,manual:!!(s.handoff||s.humanAuth||s.authenticatedPreviewBlocked),verificationBlocked:verificationDependencyBlocked(s.resources.snapshot()),initial}))return initial;
+   // Render again using the existing anonymous read-only policy, before accepting
+   // any applicant data. No new origins or methods are permitted.
+   s.draftMode=false;s.dynamicDraft=false;
+   let loaded;
+   try{loaded=await navigate(s,u.href)}
+   finally{
+    // Freeze the network BEFORE exposing any editable references.
+    s.stagedOffline=true;s.visualAssetsFrozen=true;s.draftMode=true;s.dynamicDraft=true;s.renderFirst=true;
+   }
+   if(loaded?.blocked||s.handoff||s.humanAuth||s.authenticatedPreviewBlocked)return loaded;
+   const recovered=await inspect(s);
+   return {...recovered,renderFirst:true,recovery:'anonymous_render_then_offline_draft'};
   }catch(e){await close();throw e}finally{s.active=false;if(session===s)arm(s)}
  },
  humanTake:(id,renew=false)=>run(id,async s=>{
