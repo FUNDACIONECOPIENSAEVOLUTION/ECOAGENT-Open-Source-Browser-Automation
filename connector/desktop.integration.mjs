@@ -104,6 +104,9 @@ try{
   b=await call('ecoagent_click_demo',{session:b.session,snapshot:b.snapshot,element:b.elements.find(e=>e.label==='Previous stage').id});
   assert.equal((await call('ecoagent_live_verify',{session:b.session,snapshot:b.snapshot,element:b.elements.find(e=>e.label==='Project').id,value:'Dynamic synthetic project'})).matches,true);
   assert.equal(b.elements.find(e=>e.label==='Submit').click,false);
+  const probe=await call('ecoagent_probe_submission',{session:b.session,snapshot:b.snapshot,element:b.elements.find(e=>e.label==='Submit').id});
+  assert.equal(probe.singleCandidate,true,JSON.stringify(probe));assert.equal(probe.externalAttempted,false);assert.equal(probe.submitted,false);
+  assert.equal(probe.candidates[0].endpoint,'https://example.org/ecoagent-local-fixture/ajax');assert.equal(probe.candidates[0].mime,'application/json');assert.ok(!JSON.stringify(probe).includes('Synthetic details'));
   await call('ecoagent_live_close',{session:b.session});console.log('OFFLINE DYNAMIC FORM MCP OK');
  }
  if(process.argv.includes('--live')){const r=await client.callTool({name:'ecoagent_local_read',arguments:{url:'https://example.org/'}},undefined,{timeout:45000});assert.equal(r.isError??false,false);const p=JSON.parse(r.content[0].text);assert.equal(new URL(p.url).origin,'https://example.org');assert.ok(p.title&&p.text.length>40);console.log('DESKTOP LIVE READ OK: '+p.title)}
