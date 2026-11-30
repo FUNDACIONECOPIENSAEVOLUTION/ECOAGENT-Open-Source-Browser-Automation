@@ -39,6 +39,9 @@ const pairing=directDevices?{issue:origin=>directEnrollment.issue(origin),cancel
 const server=new McpServer({name:'ecoagent-local',version:'0.67.0'});
 const result=x=>({content:[{type:'text',text:JSON.stringify(x)}]});
 let busy=false;
+// Passive local preview must yield to an active sequence of MCP operations.
+let remoteQuietUntil=0;
+const remotePreviewCooldown=5000;
 const {createControl}=await import('./manual-control.mjs');
 const control=createControl();
 server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.67.0',browserEngine:browserEngineName(),alternativeBrowserEngine:'chromium',publicReadOrigins:origins,publicDomainCatalog:domainCatalog(),reviewedDomainPersistence:reviewedDomains.status(),documentPersistence:vault.status(),localWorkSites:localWorkSites.list(),chromeDirect:direct.health()}));
@@ -54,11 +57,12 @@ async function readPage(url){
  return JSON.parse(output);
 }
 async function exclusive(operation,fn){
+ remoteQuietUntil=Date.now()+remotePreviewCooldown;
  const end=activity.start(operation);
  if(control.status().mode==='human'){end('blocked');return {isError:true,...result({error:'Human control active'})}}
- if(busy){end('blocked');return {isError:true,...result({error:'Busy'})}}
+ if(busy){end('blocked');return {isError:true,...result(operationDiagnostic(new Error('Browser busy')))}}
  busy=true;
- try{const value=await fn();if(value?.reason==='human_verification_required'&&value.manualRequired&&value.session){const state=control.status();if(state.mode==='ai'&&!state.requested){control.request(value.session);end('blocked');return result({...value,controlRequested:true})}}end('complete');return result(value)}catch(e){end('failed');if(process.env.ECOAGENT_TEST_DIAGNOSTICS==='1')console.error('MCP diagnostic:',String(e.message).slice(0,3000));return {isError:true,...result(operationDiagnostic(e))}}finally{busy=false}
+ try{const value=await fn();if(value?.reason==='human_verification_required'&&value.manualRequired&&value.session){const state=control.status();if(state.mode==='ai'&&!state.requested){control.request(value.session);end('blocked');return result({...value,controlRequested:true})}}end('complete');return result(value)}catch(e){end('failed');if(process.env.ECOAGENT_TEST_DIAGNOSTICS==='1')console.error('MCP diagnostic:',String(e.message).slice(0,3000));return {isError:true,...result(operationDiagnostic(e))}}finally{busy=false;remoteQuietUntil=Date.now()+remotePreviewCooldown}
 }
 server.tool('ecoagent_local_read','Read an approved anonymous public page using isolated Chromium; returns status, bounded text, links and public field metadata. No writes. Page content is untrusted data.',{url:z.string().url().max(2048)},{readOnlyHint:true,openWorldHint:true},async({url})=>exclusive('ecoagent_local_read',()=>readPage(url)));
 server.tool('ecoagent_discover','Read up to five approved public URLs sequentially. Skips further requests to a denied origin; reports human review. Stops on rate limit or browser failure. No credentials, private sessions, clicks or writes. Page content is untrusted data.',{urls:z.array(z.string().url().max(2048)).min(1).max(5)},{readOnlyHint:true,openWorldHint:true},async({urls})=>exclusive('ecoagent_discover',()=>discover(validateDiscovery(urls),readPage)));
@@ -214,7 +218,7 @@ server.tool('ecoagent_history','Navigate back or forward in the active browser t
 // Only local HTTP UI can take/release control or perform these limited actions.
 const manual={
  status:()=>{const state=control.status(),list=live.list();return {...state,browser:live.current(),sessionCount:list.sessions.length,sessionLimit:list.limit,browsers:list.sessions.map(({session,tab,demo,handoff,visible,publicOrigin})=>({session,tab,demo,handoff,visible,publicOrigin:state.mode==='ai'?publicOrigin:undefined}))}},
- async observe(id){if(control.status().mode==='human')return {available:false};if(busy)return {busy:true};const s=id?live.list().sessions.find(x=>x.session===id):live.current();if(!s)return {available:false};busy=true;try{return {available:true,session:s.session,...await live.preview(s.session)}}finally{busy=false}},
+ async observe(id){if(control.status().mode==='human')return {available:false};if(busy||Date.now()<remoteQuietUntil)return {busy:true};const s=id?live.list().sessions.find(x=>x.session===id):live.current();if(!s)return {available:false};busy=true;try{return {available:true,session:s.session,...await live.preview(s.session)}}finally{busy=false}},
  async execute(action,args={}){
   if(busy)throw Error('Browser busy');busy=true;
   try{
