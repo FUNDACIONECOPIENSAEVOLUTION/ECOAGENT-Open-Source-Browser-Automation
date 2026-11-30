@@ -6,7 +6,7 @@ import {localWorkSites,localWorkRequestAllowed} from './local-work-sites.mjs';
 import {humanVerificationVisible} from './human-verification.mjs';
 import {validateFileSelection} from './form-attachment-policy.mjs';
 import {observeRenderSafely} from './render-readiness.mjs';
-import {allowRenderAsset,reviewedBundleResponseOK,bootstrapPageURL} from './dynamic-asset-policy.mjs';
+import {allowRenderAsset,reviewedBundleResponseOK,bootstrapPageURL,anonymousBootstrapRead,anonymousBootstrapResponseOK} from './dynamic-asset-policy.mjs';
 import {publicFetch,fulfillPublicResponse} from './public-network.mjs';
 import {randomUUID} from 'node:crypto';
 import {classifyReadError} from './navigation-diagnostics.mjs';
@@ -245,6 +245,13 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
      try{
       const res=await publicFetch(req.url(),{method:'GET',timeout:15000,maxBytes:8*1024*1024});
       try{if(res.status()>=300&&res.status()<400){s.resources.record('redirect_block',req.resourceType(),req.url());return await r.abort()}if(!reviewedBundleResponseOK(req.url(),req.resourceType(),res.headers()['content-type'])){s.resources.record('policy_block',req.resourceType(),req.url());return await r.abort()}return await fulfillPublicResponse(r,res)}finally{await res.dispose()}
+     }catch{s.resources.record('upstream_error',req.resourceType(),req.url());return await r.abort().catch(()=>{})}
+    }
+    // Read-only public form initialization. Never forwards browser cookies or applicant data.
+    if(anonymousBootstrapRead({raw:req.url(),origin:s.origin,method:req.method(),type:req.resourceType(),pageURL:requestBootstrapPage(s,req),body:req.postDataBuffer(),dynamicDraft:s.dynamicDraft,stagedOffline:s.stagedOffline,visualAssetsFrozen:s.visualAssetsFrozen,handoff:s.handoff,humanAuth:!!s.humanAuth,localInteraction:!!s.localInteraction,authenticatedPreviewBlocked:s.authenticatedPreviewBlocked})){
+     try{
+      const res=await publicFetch(req.url(),{method:'GET',timeout:15000,maxBytes:2*1024*1024});
+      try{if(s.stagedOffline||s.visualAssetsFrozen||s.handoff||s.humanAuth||res.status()!==200||!anonymousBootstrapResponseOK(req.resourceType(),res.headers()['content-type'])){s.resources.record('policy_block',req.resourceType(),req.url());return await r.abort()}return await fulfillPublicResponse(r,res)}finally{await res.dispose()}
      }catch{s.resources.record('upstream_error',req.resourceType(),req.url());return await r.abort().catch(()=>{})}
     }
     if(!requestAllowed(req.url(),s.origin,req.method())){s.resources.record('policy_block',req.resourceType(),req.url());return r.abort()}
