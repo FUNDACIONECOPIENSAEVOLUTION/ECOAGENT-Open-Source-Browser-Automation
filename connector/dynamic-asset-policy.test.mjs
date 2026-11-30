@@ -45,3 +45,25 @@ test('initial navigation bootstrap remains bound to the reviewed main frame and 
  assert.equal(bootstrapPageURL({...base,frameURL:url,pendingURL:''}),url);
  for(const patch of [{mainFrame:false},{samePage:false},{frameURL:origin+'/account/'},{pendingURL:origin+'/account/'},{frameURL:'https://www.comeet.co/jobs/98.008/5E.A6A-69.40C/apply'},{pendingURL:url+'?token=x'}])assert.equal(bootstrapPageURL({...base,...patch}),'');
 });
+
+test('observed AngularJS 1.8.2 and careers scripts load only on reviewed public job page',()=>{
+ const base={origin,method:'GET',type:'script',pageURL:origin+'/jobs/tripleten/98.008/ai-automation-teaching-experts/5E.A6A-69.40C',draftMode:true,dynamicDraft:true,approved:[origin]};
+ const paths=['/common/careers.js',...['angular','angular-animate','angular-cookies','angular-resource','angular-sanitize','angular-touch'].map(n=>'/common/vendor/1.8.2/'+n+'.min.js'),'/common/vendor/1.8.2/underscore-min.js'];
+ for(const path of paths){
+  const raw=origin+path+'?rc-315-10';
+  assert.equal(allowRenderAsset({...base,raw}),true,path);
+  for(const patch of [{raw:raw+'&token=secret'},{raw:raw+'#frag'},{pageURL:origin+'/account/'},{method:'POST'},{type:'xhr'},{stagedOffline:true},{humanAuth:true},{visualAssetsFrozen:true}])assert.equal(allowRenderAsset({...base,raw,...patch}),false);
+  assert.equal(reviewedBundleResponseOK(raw,'script','application/javascript; charset=utf-8'),true);
+  assert.equal(reviewedBundleResponseOK(raw,'script','text/html'),false);
+ }
+ assert.equal(allowRenderAsset({...base,raw:origin+'/common/vendor/private.js?rc-315-10'}),false);
+});
+test('observed Pollination translation endpoint is limited to anonymous script loading on exact login page',()=>{
+ const site='https://thepollinationproject.smapply.us';
+ const base={raw:site+'/jsi18n/?c=en',origin:site,method:'GET',type:'script',pageURL:site+'/acc/l/',draftMode:true,dynamicDraft:true,approved:[site]};
+ assert.equal(allowRenderAsset(base),true);
+ assert.equal(bootstrapPageURL({frameURL:'about:blank',pendingURL:base.pageURL,mainFrame:true,samePage:true}),base.pageURL);
+ for(const patch of [{raw:site+'/jsi18n/?c=en&token=private'},{raw:site+'/jsi18n/?c=https%3A%2F%2Fexample.com'},{raw:site+'/jsi18n/?c=en&c=es'},{raw:site+'/acc/l/?c=en'},{raw:site+'/jsi18n/?c=en#x'},{pageURL:site+'/account/'},{method:'POST'},{type:'document'},{type:'fetch'},{stagedOffline:true},{humanAuth:true},{visualAssetsFrozen:true}])assert.equal(allowRenderAsset({...base,...patch}),false);
+ assert.equal(reviewedBundleResponseOK(base.raw,'script','text/javascript'),true);
+ assert.equal(reviewedBundleResponseOK(base.raw,'script','application/json'),false);
+});
