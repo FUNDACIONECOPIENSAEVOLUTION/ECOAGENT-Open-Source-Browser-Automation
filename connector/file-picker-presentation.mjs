@@ -7,6 +7,18 @@ export function filePickerPresentation(e){
  for(const x of Array.from(e.labels||[])){if(x.control===e&&visible(x)&&label(x))matches.push(x)}
  const parent=e.closest('button,[role="button"]');
  if(parent&&visible(parent)&&!parent.disabled&&parent.getAttribute('aria-disabled')!=='true'&&parent.querySelectorAll('input[type=file]').length===1&&label(parent))matches.push(parent);
+ // Custom upload widgets may use aria-controls rather than a native label.
+ // Accept only a unique, visible explicit controller in the same form/tree.
+ // No guessing from nearby text or clicking the widget.
+ if(matches.length===0&&e.id&&e.getRootNode&&e.form){
+  const root=e.getRootNode();
+  if(root.querySelectorAll&&Array.from(root.querySelectorAll('[id]')).filter(n=>n.id===e.id).length===1){
+   for(const x of root.querySelectorAll('button[aria-controls],[role="button"][aria-controls],a[aria-controls]')){
+    if(x.getAttribute('aria-controls')?.trim()!==e.id||x.closest('form')!==e.form||!visible(x)||x.disabled||x.getAttribute('aria-disabled')==='true'||!label(x))continue;
+    matches.push(x);
+   }
+  }
+ }
  const unique=[...new Set(matches)];
  if(unique.length!==1)return null;
  return {label:label(unique[0]),kind:unique[0].tagName==='LABEL'?'label':'button'};
