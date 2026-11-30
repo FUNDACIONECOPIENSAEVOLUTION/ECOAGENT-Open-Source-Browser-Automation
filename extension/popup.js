@@ -21,13 +21,22 @@ function pageOperation(op,arg){
  }
  if(op==='inspect'){
   const elements=Array.from(document.querySelectorAll('a[href],button,input,textarea,select,[role=button]')).filter(e=>visible(e)&&!sensitive(e)).slice(0,100);
-  const nonce=crypto.randomUUID();globalThis.__ecoagent={nonce,elements};
+  const nonce=crypto.randomUUID();globalThis.__ecoagent={nonce,elements,href:location.href,createdAt:Date.now()};
   return {ok:true,nonce,origin:location.origin,elements:elements.map((e,id)=>({id,tag:e.tagName.toLowerCase(),type:e.type||'',label:label(e)}))};
  }
  const state=globalThis.__ecoagent;
  if(!state||state.nonce!==arg.nonce||!Number.isInteger(arg.id))return {ok:false,error:'Inspección caducada'};
  const e=state.elements[arg.id];
  if(!e||!e.isConnected||!visible(e)||sensitive(e))return {ok:false,error:'Elemento no disponible'};
+ if(arg.supervised){
+  if(Date.now()-state.createdAt>120000||state.href!==location.href||arg.origin!==location.origin||arg.href!==location.href||arg.label!==label(e)||arg.tag!==e.tagName.toLowerCase()||arg.type!==(e.type||'')||e.matches(':disabled,[aria-disabled=true]')||e.closest('[inert]'))return {ok:false,error:'Referencia de trabajo caducada o modificada'};
+  if(/password|passwd|contrase|otp|secret|token|verification|security.code|c[oó]digo de verificaci[oó]n|payment|pay now|purchase|checkout|submit|send|publish|delete|remove|enviar|publicar|eliminar|pagar|comprar/i.test(label(e)))return {ok:false,error:'Control reservado a operación manual'};
+  if(op==='click'||op==='checkClick'){
+   if(e.tagName==='A'){let u;try{u=new URL(e.href)}catch{return {ok:false}}if(u.protocol!=='https:'||u.origin!==location.origin||u.username||u.password||e.hasAttribute('download')||e.target&&e.target!=='_self')return {ok:false,error:'Enlace requiere revisión manual'}}
+   else if(e.tagName!=='BUTTON'||e.type!=='button')return {ok:false,error:'Solo enlace o botón no submit'};
+   if(op==='checkClick')return {ok:true};
+  }
+ }
  if(op==='click'){if(arg.label!==label(e))return {ok:false,error:'El elemento cambió; inspecciona otra vez.'};globalThis.__ecoagent=null;e.click();return {ok:true}}
  if(op==='fill'||op==='checkFill'){
   if(location.origin!==arg.origin||location.href!==arg.href||arg.label!==label(e))return {ok:false,error:'El destino o el campo cambió'};
@@ -92,7 +101,7 @@ async function bridge(path,method='GET',body){
  if(!/^[a-f0-9]{64}$/.test(key))throw Error('Introduce la clave temporal de Studio');
  const r=await fetch('http://127.0.0.1:8793/direct'+path,{method,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},cache:'no-store',redirect:'error',...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok){if(r.status===401){lease=null;await chrome.storage.session.remove(sessionKey);$('operatorKey').value='';}throw Error(d.error||'Error de puente');}if(epoch!==connectionEpoch)throw Error('Sesión desvinculada');return d;
 }
-async function loadJobs(){try{const epoch=connectionEpoch;const key=$('operatorKey').value.trim();const d=await bridge('/v1/pending','POST',{});if(epoch!==connectionEpoch)return;if(!device)await chrome.storage.session.set({[sessionKey]:key});if(epoch!==connectionEpoch)return;$('connection').textContent=device?'Conectado · dispositivo permanente':'Conectado · sesión temporal';$('jobs').replaceChildren();for(const j of d.jobs){
+async function loadJobs(){try{const epoch=connectionEpoch;const key=$('operatorKey').value.trim();const d=await bridge('/v1/pending','POST',{version:chrome.runtime.getManifest().version});if(epoch!==connectionEpoch)return;if(!device)await chrome.storage.session.set({[sessionKey]:key});if(epoch!==connectionEpoch)return;$('connection').textContent=device?'Conectado · dispositivo permanente':'Conectado · sesión temporal';$('jobs').replaceChildren();for(const j of d.jobs){
  const item=document.createElement('div');item.className='item';const t=document.createElement('pre');t.textContent=JSON.stringify({origin:j.origin,steps:j.steps},null,2);item.append(t);
  const accept=document.createElement('button');accept.textContent='Revisar y ejecutar';accept.onclick=()=>executeJob(j);item.append(accept);
  const reject=document.createElement('button');reject.textContent='Rechazar';reject.onclick=async()=>{try{await bridge('/v1/jobs/'+j.id+'/reject','POST');await loadJobs()}catch(e){$('status').textContent=e.message}};item.append(reject);$('jobs').append(item)
@@ -104,19 +113,20 @@ async function executeJob(j){
  if(!confirm('¿Ejecutar solicitud en '+j.origin+'? Revisa cada acción.'))return;
  await bridge('/v1/jobs/'+j.id+'/claim','POST');claimed=true;
  for(const a of j.steps){
- if(!['inspect','scroll'].includes(a.op))throw Error('Operación remota no permitida');
+ if(!['inspect','scroll','fill','click'].includes(a.op))throw Error('Operación remota no permitida');
  const current=await active();if(current.id!==target||new URL(current.url).origin!==j.origin)throw Error('La pestaña u origen cambió');
  if(a.op==='scroll'){
   if(!['up','down'].includes(a.direction))throw Error('Dirección inválida');
   const [execution]=await chrome.scripting.executeScript({target:{tabId:target},func:pageOperation,args:['scroll',{origin:j.origin,direction:a.direction}]});
   const ok=execution?.result?.ok===true;results.push({op:'scroll',ok});snapshot=null;$('elements').replaceChildren();if(!ok)status='failed';continue;
  }
- const snap=await operate('inspect');if(!snap.ok||snap.origin!==j.origin)throw Error(snap.error||'Origen no coincide');
- if(a.op==='inspect'){results.push({op:'inspect',elements:snap.elements});continue}
- const matches=snap.elements.filter(e=>e.label===a.label);if(matches.length!==1)throw Error('Etiqueta ausente o ambigua: '+a.label);
- if(!confirm('Autorizar '+a.op+' en '+j.origin+'\n'+a.label+(a.op==='fill'?'\nValor: '+a.value:''))){status='cancelled';break}
- const after=await active();if(after.id!==target||new URL(after.url).origin!==j.origin)throw Error('Pestaña cambió');
- const r=await operate(a.op,{id:matches[0].id,nonce:snap.nonce,label:a.label,value:a.value});results.push({op:a.op,ok:r.ok,error:r.error});if(!r.ok){status='failed';break}
+ if(a.op==='inspect'){const snap=await operate('inspect');if(!snap.ok||snap.origin!==j.origin)throw Error(snap.error||'Origen no coincide');results.push({op:'inspect',snapshot:snap.nonce,elements:snap.elements});continue}
+ const args={id:a.element,nonce:a.snapshot,label:a.label,tag:a.tag,type:a.type,value:a.value,origin:j.origin,href:current.url,supervised:true};
+ const check=await operate(a.op==='fill'?'checkFill':'checkClick',args);if(!check?.ok)throw Error(check?.error||'Inspección compartida caducada');
+ const message='Autorizar '+a.op+' en '+j.origin+'\n'+a.label+(a.op==='fill'?'\nValor: '+a.value+'\nLa página puede guardar cambios al editar.':'\nEl clic puede producir cambios. No autoriza envíos ni pagos.');
+ if(!confirm(message)){status='cancelled';break}
+ const after=await active();if(after.id!==target||after.url!==current.url)throw Error('Pestaña o documento cambió');
+ const r=await operate(a.op,args);results.push({op:a.op,ok:r?.ok===true,...(a.op==='fill'?{verified:r?.verified===true}:{})});snapshot=null;$('elements').replaceChildren();if(!r?.ok){status='failed';break}
  }
  }catch(e){status='failed';results.push({error:e.message});$('status').textContent=e.message}
  finally{if(claimed){try{const share=confirm('¿Compartir con el cliente los resultados mostrados? Las etiquetas pueden contener datos privados.');$('result').textContent=JSON.stringify(results,null,2);await bridge('/v1/jobs/'+j.id+'/finish','POST',{status,results:share?results:[]});}catch(e){$('status').textContent=e.message}}busy=false;await loadJobs()}
