@@ -21,3 +21,9 @@ test('reviewed public job bootstrap permits bounded static assets only before ed
  for(const override of [{visualAssetsFrozen:true},{stagedOffline:true},{handoff:true},{humanAuth:true},{localInteraction:true},{method:'POST'},{type:'document'},{type:'xhr'},{type:'fetch'},{pageURL:origin+'/account/'},{raw:origin+'/assets/app.js?token=secret'},{raw:origin+'/private/app.js?build=1'},{raw:origin+'/assets/app.js?build=https%3A%2F%2Fevil.net'},{raw:'https://evil.net/app.js?build=1'}])assert.equal(allowRenderAsset({...base,...override}),false);
  assert.equal(allowRenderAsset({...base,raw:origin+'/app.js?v=2',visualAssetsFrozen:true}),false);
 });
+
+test('observed Comeet career stylesheet accepts only bounded release marker before edits',()=>{
+ const base={raw:origin+'/common/css/career.css?rc-315-10',origin,method:'GET',type:'stylesheet',pageURL:origin+'/jobs/tripleten/98.008/ai-automation-teaching-experts/5E.A6A-69.40C',draftMode:true,dynamicDraft:true,approved:[origin]};
+ assert.equal(allowRenderAsset(base),true);
+ for(const override of [{raw:origin+'/common/css/career.css?rc-315-10&token=secret'},{raw:origin+'/other.css?rc-315-10'},{raw:origin+'/common/css/career.css?rc-315-10#fragment'},{stagedOffline:true},{visualAssetsFrozen:true},{type:'document'},{method:'POST'},{pageURL:origin+'/account/'}])assert.equal(allowRenderAsset({...base,...override}),false);
+});
