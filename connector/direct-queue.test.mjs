@@ -49,3 +49,12 @@ test('universal click requires a shared non-submit control; unverified completio
  const fill=q.action({source:next,element:0,op:'fill',value:'Colombia'});q.claim(fill.id);q.finish(fill.id,{status:'completed',results:[{op:'fill',ok:true,verified:false}]});
  assert.equal(q.status(fill.id).status,'failed');
 });
+
+test('universal toggle accepts only exact radio or checkbox state and requires verification',()=>{
+ const q=createDirectQueue();const source=shared(q,[{id:0,tag:'input',type:'radio',label:'Full time'}]);
+ assert.throws(()=>q.action({source,element:0,op:'toggle',checked:false}));
+ const j=q.action({source,element:0,op:'toggle',checked:true});assert.equal(q.pending().length,0);
+ assert.equal(q.pending({supervised:true})[0].steps[0].checked,true);
+ q.claim(j.id);q.finish(j.id,{status:'completed',results:[{op:'toggle',ok:true,verified:true}]});
+ assert.equal(q.status(j.id).status,'completed');
+});
