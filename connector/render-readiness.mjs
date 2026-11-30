@@ -8,11 +8,11 @@ export function classifyRender({httpStatus,controls=0,template=false,documentRea
 export async function observeRender(page,httpStatus,blocked=()=>0,{waitMs=2500,waitForFields=false,blockedStyles=()=>0}={}){
  const sample=async()=>page.evaluate(()=>{
   const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&!e.closest('[hidden]')};
-  const nodes=Array.from(document.querySelectorAll('input:not([type=hidden]):not([type=password]),textarea,select,button,[role=button]')).filter(visible);
+  const nodes=Array.from(document.querySelectorAll('input:not([type=hidden]):not([type=password]),textarea,select,button,[role=button],[contenteditable][role=textbox],[contenteditable=plaintext-only]')).filter(visible);
   const controls=nodes.length;
   // Aggregate signals only. No values, field names, frame URLs, or permissions.
-  const usable=e=>!e.disabled&&!e.readOnly&&e.getAttribute('aria-disabled')!=='true';
-  const editableFields=nodes.filter(e=>usable(e)&&(e.tagName==='TEXTAREA'||e.tagName==='SELECT'||e.tagName==='INPUT'&&!['submit','reset','button','image','file','password','hidden'].includes(e.type))).length;
+  const usable=e=>!e.disabled&&!e.readOnly&&e.getAttribute('aria-disabled')!=='true'&&e.getAttribute('aria-readonly')!=='true';
+  const editableFields=nodes.filter(e=>usable(e)&&(e.isContentEditable||e.tagName==='TEXTAREA'||e.tagName==='SELECT'||e.tagName==='INPUT'&&!['submit','reset','button','image','file','password','hidden'].includes(e.type))).length;
   const fileInputs=nodes.filter(e=>usable(e)&&e.tagName==='INPUT'&&e.type==='file').length;
   const nativeSubmit=nodes.filter(e=>usable(e)&&['BUTTON','INPUT'].includes(e.tagName)&&['submit','image'].includes(e.type)&&!!e.form).length;
   const unassociatedButtons=nodes.filter(e=>usable(e)&&['BUTTON','INPUT'].includes(e.tagName)&&['submit','image'].includes(e.type)&&!e.form).length;
