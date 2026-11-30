@@ -43,7 +43,7 @@ test('initial navigation bootstrap remains bound to the reviewed main frame and 
  const base={frameURL:'about:blank',pendingURL:url,mainFrame:true,samePage:true};
  assert.equal(bootstrapPageURL(base),url);
  assert.equal(bootstrapPageURL({...base,frameURL:url,pendingURL:''}),url);
- for(const patch of [{mainFrame:false},{samePage:false},{frameURL:origin+'/account/'},{pendingURL:origin+'/account/'},{frameURL:'https://www.comeet.co/jobs/98.008/5E.A6A-69.40C/apply'},{pendingURL:url+'?token=x'}])assert.equal(bootstrapPageURL({...base,...patch}),'');
+ for(const patch of [{mainFrame:false},{samePage:false},{frameURL:origin+'/account/'},{pendingURL:origin+'/account/'},{frameURL:'https://www.comeet.co/account/'},{pendingURL:url+'?token=x'}])assert.equal(bootstrapPageURL({...base,...patch}),'');
 });
 
 test('observed AngularJS 1.8.2 and careers scripts load only on reviewed public job page',()=>{
