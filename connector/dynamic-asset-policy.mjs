@@ -17,11 +17,32 @@ const reviewedBootstrapPages=new Set([
  'https://www.comeet.com/jobs/tripleten/98.008/ai-automation-teaching-experts/5E.A6A',
  'https://www.comeet.com/jobs/tripleten/98.008/ai-automation-teaching-experts/5E.A6A-69.40C'
 ]);
+const pollinationLogin='https://thepollinationproject.smapply.us/acc/l/';
+reviewedBootstrapPages.add(pollinationLogin);
+const comeetReleaseScripts=new Set([
+ '/common/careers.js',
+ '/common/vendor/1.8.2/angular.min.js',
+ '/common/vendor/1.8.2/angular-animate.min.js',
+ '/common/vendor/1.8.2/angular-cookies.min.js',
+ '/common/vendor/1.8.2/angular-resource.min.js',
+ '/common/vendor/1.8.2/angular-sanitize.min.js',
+ '/common/vendor/1.8.2/angular-touch.min.js',
+ '/common/vendor/1.8.2/underscore-min.js'
+]);
+function pollinationTranslation(u){
+ if(u.origin!=='https://thepollinationproject.smapply.us'||u.pathname!=='/jsi18n/')return false;
+ const entries=[...u.searchParams];
+ return entries.length===1&&entries[0][0]==='c'&&/^[A-Za-z0-9_.-]{1,80}$/.test(entries[0][1]);
+}
 export function reviewedDraftBootstrapAsset({raw,origin,method,type,pageURL,visualAssetsFrozen=false}){
  try{
   if(visualAssetsFrozen||!reviewedBootstrapPages.has(pageURL)||new URL(pageURL).origin!==origin||method!=='GET')return false;
   const u=publicURL(raw);
   if(u.origin!==origin||u.port||u.hash||u.search.length>512||!['script','stylesheet'].includes(type))return false;
+  // Translation script observed in the public login page, not an authentication API.
+  if(pageURL===pollinationLogin)return type==='script'&&pollinationTranslation(u);
+  // Exact paths observed in the careers HTML. Permit only a bounded bare release marker.
+  if(type==='script'&&comeetReleaseScripts.has(u.pathname)&&/^\?rc-\d{1,8}-\d{1,8}$/.test(u.search))return true;
   const extension=(type==='script'?/\.(js|mjs)$/i:/\.css$/i).test(u.pathname);
   // The public careers application uses bundled assets under /common/assets/.
   // Permit only clean extensionless bundle names in that public directory.
@@ -86,7 +107,9 @@ export function allowRenderAsset({raw,origin,method,type,approved,demo=false,dra
 export function reviewedBundleResponseOK(raw,type,contentType){
  try{
   const u=publicURL(raw);
-  if(u.origin!=='https://www.comeet.com'||type!=='script'||!/^\/common\/assets\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]{1,120}$/.test(u.pathname))return true;
+  if(type!=='script')return true;
+  const reviewed=(u.origin==='https://www.comeet.com'&&(comeetReleaseScripts.has(u.pathname)||/^\/common\/assets\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]{1,120}$/.test(u.pathname)))||pollinationTranslation(u);
+  if(!reviewed)return true;
   return /^(?:application|text)\/(?:javascript|ecmascript|x-javascript)(?:\s*;|$)/i.test(String(contentType||''));
  }catch{return false}
 }
