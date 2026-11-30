@@ -3,3 +3,16 @@ export function canDraft(f){return !!f&&!f.disabled&&!f.readOnly&&!sensitiveFiel
 export function validateDraft(f,value){if(!canDraft(f)||typeof value!=='string'||value.length>2000)throw new StaleReferenceError('Field not approved for draft');if(['input','textarea'].includes(f.tag)&&Number.isInteger(f.maxLength)&&f.maxLength>=0&&value.length>f.maxLength)throw new StaleReferenceError('Field value exceeds maximum length');return value}
 export class StaleReferenceError extends Error {}
 export function findRef(snapshot,expected,refs,id){if(snapshot!==expected||!refs.has(id))throw new StaleReferenceError('Stale or unknown element reference');return refs.get(id)}
+
+// Native selects on public forms: match an exact human-visible label after
+// Unicode/whitespace normalization, not a guessed internal option value.
+export function normalizedOptionLabel(value){return String(value??'').normalize('NFC').replace(/\s+/g,' ').trim()}
+export function resolveDraftOption(options,requested,{multiple=false}={}){
+ if(multiple||!Array.isArray(options)||options.length>1000)throw new StaleReferenceError('Select requires manual review');
+ const label=normalizedOptionLabel(requested);
+ if(!label)throw new StaleReferenceError('Select option unavailable');
+ const matches=options.filter(o=>normalizedOptionLabel(o.label)===label);
+ if(matches.length>1)throw new StaleReferenceError('Select option ambiguous');
+ if(matches.length!==1||matches[0].disabled||!Number.isInteger(matches[0].index)||typeof matches[0].value!=='string'||!matches[0].value)throw new StaleReferenceError('Select option unavailable');
+ return {index:matches[0].index,label:matches[0].label,value:matches[0].value};
+}
