@@ -68,7 +68,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(rendering){const delayedReason=await manualReason(s);if(delayedReason)return pauseForHuman(s,delayedReason);await assertSafePage(s)}
 
   for(const r of s.refs.values())await r.handle.dispose().catch(()=>{});s.refs.clear();s.snapshot=randomUUID();
-  const fields=[];const nodes=s.draftMode||s.demo?await formSnapshotNodes(s.page,{includeFilePickers:!!s.draftMode}):await s.page.locator('input,textarea,select,button,a[href],img[alt],[role=button],[role=menuitem]').elementHandles();
+  const fields=[];const nodes=await formSnapshotNodes(s.page,{includeFilePickers:!!s.draftMode});
   try{
    for(const handle of nodes.slice(0,150)){
     if(fields.length>=60)continue;
