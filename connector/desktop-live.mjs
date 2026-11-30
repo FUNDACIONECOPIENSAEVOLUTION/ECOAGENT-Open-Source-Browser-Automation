@@ -1,6 +1,7 @@
 import {reviewedEntryRequest} from './public-entry-routes.mjs';
 import {filePickerPresentation} from './file-picker-presentation.mjs';
 import {formSnapshotNodes} from './form-snapshot-order.mjs';
+import {reviewNativeFields} from './form-review.mjs';
 import {buttonRole,dynamicControlKind} from './form-control-diagnostics.mjs';
 import {localWorkSites,localWorkRequestAllowed} from './local-work-sites.mjs';
 import {humanVerificationVisible,verificationDependencyBlocked,draftReadiness} from './human-verification.mjs';
@@ -164,7 +165,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     if(field.disabled||!['INPUT','TEXTAREA','SELECT'].includes(field.tagName)||['hidden','submit','reset','button','image'].includes(field.type)||!field.getClientRects().length)continue;
     const label=Array.from(field.labels||[]).map(l=>{const c=l.cloneNode(true);c.querySelectorAll('input,textarea,select,button').forEach(n=>n.remove());return c.textContent||''}).join(' ');
     const hinted=field.getAttribute('aria-required')==='true'||/^\s*\*/.test(field.getAttribute('aria-label')||label);
-    if(hinted&&!field.required&&(field.type==='file'?!field.files.length:field.type==='checkbox'||field.type==='radio'?!field.checked:!field.value.trim()))return {blocked:'Submission required fields incomplete'};
+    if(hinted&&!field.required&&(field.type==='file'?!field.files.length:field.type==='radio'?!(field.checked||!!field.name&&Array.from(form.elements).some(other=>other.type==='radio'&&!other.matches(':disabled')&&other.name===field.name&&other.form===field.form&&other.getRootNode()===field.getRootNode()&&other.checked)):field.type==='checkbox'?!field.checked:!field.value.trim()))return {blocked:'Submission required fields incomplete'};
    }
    const normalize=x=>String(x).replace(/\r\n|\r|\n/g,'\r\n');
    const entries=[];for(const [key,value] of new FormData(form,e)){if(typeof value==='string')entries.push([normalize(key),normalize(value)]);else{const hash=await crypto.subtle.digest('SHA-256',await value.arrayBuffer());entries.push([normalize(key),value.name,value.size,Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')]);}}
@@ -618,11 +619,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
  review:(id)=>run(id,async s=>{
   await assertSafePage(s);
   if(!(s.demo||s.draftMode))throw Error('Draft mode required');
-  const fields=await s.page.locator('input,textarea,select').evaluateAll((nodes,dynamic)=>nodes.filter(e=>!e.disabled&&!['hidden','submit','reset','button','image'].includes(e.type)&&(dynamic||e.getClientRects().length)).map(e=>{
-   const label=Array.from(e.labels||[]).map(l=>{const c=l.cloneNode(true);c.querySelectorAll('input,textarea,select,button').forEach(n=>n.remove());return c.textContent||''}).join(' ');
-   const requiredHint=e.required||e.getAttribute('aria-required')==='true'||/^\s*\*/.test(e.getAttribute('aria-label')||label);
-   return {required:e.required,requiredHint,filled:e.type==='checkbox'||e.type==='radio'?e.checked:e.type==='file'?e.files.length>0:!!e.value.trim(),valid:e.validity.valid};
-  }),s.dynamicDemo);
+  const fields=await s.page.locator('input,textarea,select').evaluateAll(reviewNativeFields,s.dynamicDemo);
   const editors=await s.page.locator('[contenteditable][role=textbox],[contenteditable=plaintext-only]').evaluateAll(nodes=>nodes.filter(e=>e.isContentEditable&&e.getClientRects().length&&!e.parentElement?.isContentEditable).map(e=>{const required=e.getAttribute('aria-required')==='true';const filled=!!e.innerText.trim();return {required,requiredHint:required,filled,valid:!required||filled}}));fields.push(...editors);
   return {session:s.id,demo:s.demo,fields,...(s.editorEditedPages?.has(s.page)?{customEditorSubmissionRequiresReview:true}:{}),...draftReadiness(fields,!s.demo&&verificationDependencyBlocked(s.resources.snapshot())),submitted:false};
  }),
