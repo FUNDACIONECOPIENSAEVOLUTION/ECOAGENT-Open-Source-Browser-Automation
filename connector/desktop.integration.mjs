@@ -87,6 +87,11 @@ try{
   const summary=b.elements.find(e=>e.label==='Summary');assert.ok(summary?.draft);
   b=await call('ecoagent_live_draft',{session:b.session,snapshot:b.snapshot,element:summary.id,value:'Synthetic details'});
   assert.equal((await call('ecoagent_live_review',{session:b.session})).ready,false);
+  const notes=b.elements.find(e=>e.label==='Additional notes');assert.ok(notes?.draft);assert.ok(!b.elements.some(e=>e.label==='Password'&&e.draft));
+  b=await call('ecoagent_live_draft',{session:b.session,snapshot:b.snapshot,element:notes.id,value:'Synthetic editor text'});
+  assert.equal(b.fieldVerification.matches,true);assert.ok(!b.text.includes('Synthetic editor text'));
+  assert.equal((await call('ecoagent_live_verify',{session:b.session,snapshot:b.snapshot,element:b.elements.find(e=>e.label==='Additional notes').id,value:'Synthetic editor text'})).matches,true);
+  assert.equal((await call('ecoagent_live_review',{session:b.session})).customEditorSubmissionRequiresReview,true);
   b=await call('ecoagent_click_demo',{session:b.session,snapshot:b.snapshot,element:b.elements.find(e=>e.label==='Next stage').id});
   assert.ok(!b.elements.some(e=>e.label==='Project'));
   assert.equal((await call('ecoagent_live_review',{session:b.session})).ready,false);
