@@ -106,7 +106,13 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
      return {x:Math.floor(left),y:Math.floor(top),width:Math.ceil(right)-Math.floor(left),height:Math.ceil(bottom)-Math.floor(top)};
     }).catch(()=>null);
     if(choice)await choice.dispose().catch(()=>{});
-    s.refs.set(id,{handle,info,href,external,picker,choicePresentation:!!choice});fields.push({id,visualIndex:fields.length+1,viewportBounds:visual,tag:info.tag,type:info.type,label:String(info.label).replace(/\s+/g,' ').trim().slice(0,160),required:info.required,requiredHint:!!(info.required||info.ariaRequired||/^\s*\*/.test(info.label)),...(info.maxLength!==null?{maxLength:info.maxLength}:{}),...(buttonRole(info)?{buttonRole:buttonRole(info)}:{}),draft,toggle,attachment,...(picker?{filePickerPresentation:picker.kind,offlineSelectionOnly:true}:{}),...(choice?{choicePresentation:'associated_label'}:{}),dynamicControl:!!dynamicControl,follow:!!href||!!external,...(external?{externalOrigin:new URL(external).origin}:{}),inViewport:visual!==null,click:!!(s.dynamicDemo&&s.page.url()===fixture&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>['expand','nextStage','previousStage'].includes(e.id)))});
+    // Native Playwright locator handles are already the source of truth. Return
+    // only visible option labels, not the raw option values or current selection.
+    const selectView=info.tag==='select'&&!info.disabled?await handle.evaluate(e=>{
+     const options=Array.from(e.options).filter(o=>!o.hidden&&!o.closest('[hidden]'));
+     return {options:options.slice(0,50).map(o=>({label:o.label.trim().slice(0,160),disabled:o.disabled||o.parentElement?.matches('optgroup:disabled')===true})).filter(o=>o.label),optionsTruncated:options.length>50};
+    }).catch(()=>({})): {};
+    s.refs.set(id,{handle,info,href,external,picker,choicePresentation:!!choice});fields.push({id,visualIndex:fields.length+1,viewportBounds:visual,tag:info.tag,type:info.type,label:String(info.label).replace(/\s+/g,' ').trim().slice(0,160),required:info.required,requiredHint:!!(info.required||info.ariaRequired||/^\s*\*/.test(info.label)),...(info.maxLength!==null?{maxLength:info.maxLength}:{}),...(buttonRole(info)?{buttonRole:buttonRole(info)}:{}),...selectView,draft,toggle,attachment,...(picker?{filePickerPresentation:picker.kind,offlineSelectionOnly:true}:{}),...(choice?{choicePresentation:'associated_label'}:{}),dynamicControl:!!dynamicControl,follow:!!href||!!external,...(external?{externalOrigin:new URL(external).origin}:{}),inViewport:visual!==null,click:!!(s.dynamicDemo&&s.page.url()===fixture&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>['expand','nextStage','previousStage'].includes(e.id)))});
    }
   }finally{for(const h of nodes)if(![...s.refs.values()].some(r=>r.handle===h))await h.dispose().catch(()=>{})}
   return {session:s.id,snapshot:s.snapshot,demo:s.demo,draftMode:s.draftMode,dynamicDraft:!!s.dynamicDraft,stagedOffline:!!s.stagedOffline,...(s.renderFirst?{renderFirst:true}:{}),tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),title:await s.page.title(),status:s.status,outcome:pageOutcome(s.status),resourceDiagnostics:s.resources.snapshot(),...(rendering?{rendering}:{}),text:(await s.page.locator('body').evaluate(body=>{let text=body.innerText;for(const e of body.querySelectorAll('[contenteditable],[role=textbox]')){const value=e.innerText;if(value)text=text.split(value).join('[editable text]');}return text.slice(0,5000)})),elements:fields};
@@ -355,12 +361,15 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
    if(!label.toLowerCase().includes(q))return [];
    const r=e.getBoundingClientRect();return [{label,tag:e.tagName.toLowerCase(),inViewport:r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth}];
   }).slice(0,40),needle);
-  // Search only approved navigation links; keep other matches informational.
+  // Refresh approved references; reuse actionable draft controls, and search additional approved navigation links.
   // Refresh references on each search so no stale handles survive.
   const fresh=await inspect(s);
   if(fresh.blocked)return fresh;
   const links=await s.page.locator('a[href]').elementHandles();
   const retained=new Set();const actionable=[];
+  // Reuse only references already classified by the current safe inspector.
+  // Searching must never grant a new capability or execute an action.
+  for(const field of fresh.elements){if(actionable.length>=40)break;if(!field.label.toLowerCase().includes(needle)||!(field.draft||field.toggle||field.attachment||field.dynamicControl))continue;actionable.push(field);}
   try{
    for(const handle of links.slice(0,1000)){
     if(actionable.length>=40)break;
