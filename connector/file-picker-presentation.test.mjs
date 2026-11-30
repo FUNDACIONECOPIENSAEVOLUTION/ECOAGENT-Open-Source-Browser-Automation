@@ -20,3 +20,20 @@ test('only a unique visible associated file picker is discoverable',()=>{
   input.type='hidden';assert.equal(filePickerPresentation(input),null);
  }finally{if(original===undefined)delete globalThis.getComputedStyle;else globalThis.getComputedStyle=original}
 });
+
+test('explicit same-form ARIA upload controller is unique and revalidated',()=>{
+ const original=globalThis.getComputedStyle;
+ globalThis.getComputedStyle=()=>({display:'block',visibility:'visible'});
+ try{
+  const form={},other={};
+  const input={tagName:'INPUT',id:'cv',type:'file',isConnected:true,disabled:false,labels:[],form,closest:()=>null,getRootNode:()=>root};
+  const controller={tagName:'BUTTON',isConnected:true,innerText:'Attach resume',closest:s=>s==='form'?form:null,getBoundingClientRect:()=>({width:100,height:30}),getAttribute:n=>n==='aria-controls'?'cv':null};
+  let nodes=[input],controllers=[controller];
+  const root={querySelectorAll:s=>s==='[id]'?nodes:controllers};
+  assert.deepEqual(filePickerPresentation(input),{label:'Attach resume',kind:'button'});
+  controllers=[controller,{...controller}];assert.equal(filePickerPresentation(input),null);
+  controllers=[controller];nodes=[input,{id:'cv'}];assert.equal(filePickerPresentation(input),null);
+  nodes=[input];controller.closest=s=>s==='form'?other:null;assert.equal(filePickerPresentation(input),null);
+  controller.closest=s=>s==='form'?form:null;controller.disabled=true;assert.equal(filePickerPresentation(input),null);
+ }finally{if(original===undefined)delete globalThis.getComputedStyle;else globalThis.getComputedStyle=original}
+});
