@@ -67,3 +67,12 @@ test('observed Pollination translation endpoint is limited to anonymous script l
  assert.equal(reviewedBundleResponseOK(base.raw,'script','text/javascript'),true);
  assert.equal(reviewedBundleResponseOK(base.raw,'script','application/json'),false);
 });
+
+test('direct reviewed public application reuses careers bootstrap on its own origin',()=>{
+ const site='https://www.comeet.co',pageURL=site+'/jobs/98.008/5E.A6A-69.40C/apply';
+ const base={raw:site+'/common/vendor/1.8.2/angular.min.js?rc-315-10',origin:site,method:'GET',type:'script',pageURL,draftMode:true,dynamicDraft:true,approved:[site]};
+ assert.equal(allowRenderAsset(base),true);
+ assert.equal(allowRenderAsset({...base,raw:site+'/common/css/career.css?rc-315-10',type:'stylesheet'}),true);
+ for(const patch of [{pageURL:site+'/account/'},{pageURL:pageURL+'?token=x'},{method:'POST'},{type:'document'},{type:'xhr'},{stagedOffline:true},{humanAuth:true},{raw:base.raw+'&token=x'}])assert.equal(allowRenderAsset({...base,...patch}),false);
+ assert.equal(reviewedBundleResponseOK(base.raw,'script','text/html'),false);
+});
