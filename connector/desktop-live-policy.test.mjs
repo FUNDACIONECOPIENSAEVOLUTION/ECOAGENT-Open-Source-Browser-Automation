@@ -20,3 +20,9 @@ test('render-first recovery is limited to untouched anonymous dynamic forms with
  assert.equal(canRenderFirstDraft(args),true);
  for(const patch of [{dynamicDraft:false},{localView:true},{stagedOffline:true},{manual:true},{verificationBlocked:true},{initial:{...initial,status:403}},{initial:{...initial,blocked:true}},{initial:{...initial,rendering:{...initial.rendering,editableFields:1}}},{initial:{...initial,rendering:{...initial.rendering,fileInputs:1}}},{initial:{...initial,rendering:{...initial.rendering,nativeSubmit:1}}},{initial:{...initial,rendering:{...initial.rendering,state:'no_visible_controls'}}}])assert.equal(canRenderFirstDraft({...args,...patch}),false);
 });
+
+test('modern text editors require an explicit labelled plain editor and reject sensitive or readonly editors',()=>{
+ const f={tag:'div',type:'contenteditable',plainEditor:true,label:'Project summary'};
+ assert.equal(validateDraft(f,'Plain text'), 'Plain text');
+ for(const patch of [{label:''},{label:'Password'},{label:'Passport'},{plainEditor:false},{readOnly:true},{disabled:true},{tag:'iframe'},{type:'password'}])assert.throws(()=>validateDraft({...f,...patch},'text'));
+});
