@@ -6,7 +6,7 @@ import {localWorkSites,localWorkRequestAllowed} from './local-work-sites.mjs';
 import {humanVerificationVisible} from './human-verification.mjs';
 import {validateFileSelection} from './form-attachment-policy.mjs';
 import {observeRenderSafely} from './render-readiness.mjs';
-import {allowRenderAsset,reviewedBundleResponseOK} from './dynamic-asset-policy.mjs';
+import {allowRenderAsset,reviewedBundleResponseOK,bootstrapPageURL} from './dynamic-asset-policy.mjs';
 import {publicFetch,fulfillPublicResponse} from './public-network.mjs';
 import {randomUUID} from 'node:crypto';
 import {classifyReadError} from './navigation-diagnostics.mjs';
@@ -96,7 +96,8 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
  }
  async function recordNavigation(s,r){s.status=r?.status()??null;s.statuses ||= new Map();s.statuses.set(s.page,s.status);return inspect(s)}
  async function dynamicButtonInfo(handle){return handle.evaluate(e=>({connected:e.isConnected,tag:e.tagName.toLowerCase(),type:e.type,disabled:e.disabled||e.getAttribute('aria-disabled')==='true',associatedForm:!!e.form,override:['formaction','formmethod','formtarget','formenctype','formnovalidate'].some(a=>e.hasAttribute(a)),label:(e.getAttribute('aria-label')||e.innerText||'').trim().slice(0,160)}));}
- async function navigate(s,url){const r=await s.page.goto(url,{waitUntil:'domcontentloaded',timeout:30000});return recordNavigation(s,r)}
+ async function navigate(s,url){const page=s.page;const navigation={page,url};s.bootstrapNavigation=navigation;try{const r=await page.goto(url,{waitUntil:'domcontentloaded',timeout:30000});return await recordNavigation(s,r)}finally{if(s.bootstrapNavigation===navigation)s.bootstrapNavigation=null}}
+ function requestBootstrapPage(s,req){try{const frame=req.frame(),page=frame.page();return bootstrapPageURL({frameURL:frame.url(),pendingURL:s.bootstrapNavigation?.page===page?s.bootstrapNavigation.url:'',mainFrame:frame===page.mainFrame(),samePage:page===s.page});}catch{return ''}}
  async function navigationGuard(s,discard){
   if(!(s.demo||s.draftMode))return null;
   const changed=await s.page.locator('input,textarea,select').evaluateAll(nodes=>nodes.filter(e=>{
@@ -240,7 +241,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     }
     if(s.stagedOffline&&!demo){s.resources.record('policy_block',req.resourceType());return r.abort()}
     if(demo){if(r.request().url()===fixtureDownload&&r.request().method()==='GET')return r.fulfill({status:200,headers:{'content-type':'text/plain','content-disposition':'attachment; filename="ecoagent-demo.txt"'},body:sampleDocument});if([fixture,fixtureNext].includes(r.request().url())&&r.request().method()==='GET')return r.fulfill({status:200,contentType:'text/html',body:r.request().url()===fixture?(s.dynamicDemo?dynamicHTML:html):'<html><title>Second page</title><body>Offline navigation successful</body></html>'});return r.abort()}
-    if(allowRenderAsset({raw:req.url(),origin:s.origin,method:req.method(),type:req.resourceType(),approved:approvedAssetOrigins(),demo:s.demo,draftMode:s.draftMode,dynamicDraft:s.dynamicDraft,localView:s.localView,stagedOffline:s.stagedOffline,localInteraction:!!s.localInteraction,handoff:s.handoff,humanAuth:!!s.humanAuth,authenticatedPreviewBlocked:s.authenticatedPreviewBlocked,visualAssetsFrozen:!!s.visualAssetsFrozen,pageURL:s.page?.url()||''})){
+    if(allowRenderAsset({raw:req.url(),origin:s.origin,method:req.method(),type:req.resourceType(),approved:approvedAssetOrigins(),demo:s.demo,draftMode:s.draftMode,dynamicDraft:s.dynamicDraft,localView:s.localView,stagedOffline:s.stagedOffline,localInteraction:!!s.localInteraction,handoff:s.handoff,humanAuth:!!s.humanAuth,authenticatedPreviewBlocked:s.authenticatedPreviewBlocked,visualAssetsFrozen:!!s.visualAssetsFrozen,pageURL:requestBootstrapPage(s,req)})){
      try{
       const res=await publicFetch(req.url(),{method:'GET',timeout:15000,maxBytes:8*1024*1024});
       try{if(res.status()>=300&&res.status()<400){s.resources.record('redirect_block',req.resourceType(),req.url());return await r.abort()}if(!reviewedBundleResponseOK(req.url(),req.resourceType(),res.headers()['content-type'])){s.resources.record('policy_block',req.resourceType(),req.url());return await r.abort()}return await fulfillPublicResponse(r,res)}finally{await res.dispose()}
