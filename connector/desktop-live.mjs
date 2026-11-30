@@ -13,7 +13,7 @@ import {classifyReadError} from './navigation-diagnostics.mjs';
 import {launchBrowser} from './browser-engine.mjs';
 import {approvedAssetOrigins,origins,readURL,readReviewedNavigationURL,readViewURL,requestAllowed,pageOutcome,safeReadRedirect} from './desktop-policy.mjs';
 import {createResourceDiagnostics} from './resource-diagnostics.mjs';
-import {canDraft,validateDraft,findRef,StaleReferenceError} from './desktop-live-policy.mjs';
+import {canDraft,validateDraft,findRef,StaleReferenceError,resolveDraftOption,normalizedOptionLabel} from './desktop-live-policy.mjs';
 import {sensitiveField} from '../privacy.mjs';
 import {createHash} from 'node:crypto';
 import {createPostPermit,submissionRedirect,createReceiptReadPermit} from './submission-permit.mjs';
@@ -357,7 +357,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if(blocked)return blocked;
   return navigate(s,r.href);
  }),
- fill:(id,ref,element,value)=>run(id,async s=>{if(!(s.demo||s.draftMode)||s.status!==200)throw new StaleReferenceError('Draft mode required');await assertSafePage(s);const r=findRef(ref,s.snapshot,s.refs,element);validateDraft(r.info,value);if(!await r.handle.evaluate(e=>e.isConnected&&!e.disabled&&!e.readOnly))throw Error('Field changed');if(s.localView||s.dynamicDraft)s.stagedOffline=true;s.visualAssetsFrozen=true;if(r.info.tag==='select')await r.handle.selectOption({label:value},{timeout:5000});else await r.handle.fill(value,{timeout:5000});const matches=await r.handle.evaluate((e,v)=>e.isConnected&&(e.tagName==='SELECT'?e.selectedOptions[0]?.label===v:e.value===v),value).catch(()=>false);const state=await inspect(s);return {...state,fieldVerification:{matches,requiresReview:!matches},submitted:false}}),
+ fill:(id,ref,element,value)=>run(id,async s=>{if(!(s.demo||s.draftMode)||s.status!==200)throw new StaleReferenceError('Draft mode required');await assertSafePage(s);const r=findRef(ref,s.snapshot,s.refs,element);validateDraft(r.info,value);if(!await r.handle.evaluate(e=>e.isConnected&&!e.disabled&&!e.readOnly).catch(()=>false))throw new StaleReferenceError('Field changed');if(s.localView||s.dynamicDraft)s.stagedOffline=true;s.visualAssetsFrozen=true;let matches=false;if(r.info.tag==='select'){const meta=await r.handle.evaluate(e=>({multiple:e.multiple,options:Array.from(e.options).slice(0,1001).map(o=>({index:o.index,label:o.label,value:o.value,disabled:o.disabled||!!o.closest('optgroup[disabled]')}))})).catch(()=>null);if(!meta)throw new StaleReferenceError('Select requires manual review');const chosen=resolveDraftOption(meta.options,value,{multiple:meta.multiple});try{await r.handle.selectOption(chosen,{timeout:5000})}catch{throw new StaleReferenceError('Select option unavailable')}matches=await r.handle.evaluate((e,o)=>e.isConnected&&!e.multiple&&e.selectedOptions.length===1&&e.selectedIndex===o.index&&e.selectedOptions[0].value===o.value&&e.selectedOptions[0].label===o.label,chosen).catch(()=>false)}else{try{await r.handle.fill(value,{timeout:5000})}catch{throw new StaleReferenceError('Field editing failed')}matches=await r.handle.evaluate((e,v)=>e.isConnected&&e.value===v,value).catch(()=>false)};const state=await inspect(s);return {...state,fieldVerification:{matches,requiresReview:!matches},submitted:false}}),
  tabs:(id)=>run(id,async s=>({session:s.id,tabs:await Promise.all(s.tabs.map(async(p,i)=>({tab:i+1,active:p===s.page,url:p.url(),title:await p.title()})))})),
  newTab:(id,ref,element)=>run(id,async s=>{
   const r=findRef(ref,s.snapshot,s.refs,element);if(!r.href||s.status!==200)throw new StaleReferenceError('Invalid link');
@@ -527,7 +527,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   await assertSafePage(s);
   if(!(s.demo||s.draftMode))throw Error('Draft mode required');
   const r=findRef(ref,s.snapshot,s.refs,element);validateDraft(r.info,value);
-  const matches=await r.handle.evaluate((e,v)=>e.tagName==='SELECT'?e.selectedOptions[0]?.label===v:e.value===v,value);
+  const matches=r.info.tag==='select'?normalizedOptionLabel(await r.handle.evaluate(e=>e.isConnected&&!e.multiple&&e.selectedOptions.length===1?e.selectedOptions[0].label:null).catch(()=>null))===normalizedOptionLabel(value)&&!!normalizedOptionLabel(value):await r.handle.evaluate((e,v)=>e.isConnected&&e.value===v,value).catch(()=>false);
   return {matches,submitted:false};
  }),
  async close(id){lookup(id);return close()}
