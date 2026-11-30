@@ -14,3 +14,38 @@ test('diagnostic distinguishes excluded automatic origins, active scope and expi
 test('health reports sanitized recent or stale polling without a job; completion requires positive evidence',()=>{let now=0;const q=createDirectQueue({clock:()=>now});assert.equal(q.health().pollState,'not_observed');q.observePoll({version:'0.7.7',scope:'https://example.org',inspectPublic:true,secret:'private'});assert.equal(q.health().pollState,'recent');assert.equal(q.health().extensionVersion,'0.7.7');assert.equal(q.health().secret,undefined);const j=q.open('https://example.org/');q.claim(j.id);q.finish(j.id,{status:'completed',results:[{op:'open',ok:false}]});assert.equal(q.status(j.id).status,'failed');const k=q.enqueue('https://example.org');q.claim(k.id);q.finish(k.id,{status:'completed',results:[]});assert.equal(q.status(k.id).status,'failed');now=91000;assert.equal(q.health().pollState,'stale')});
 
 test('local cancellation affects only pending jobs and activity preserves prior expiry reason without page content',()=>{let now=1000;const q=createDirectQueue({clock:()=>now,ttl:100});const a=q.enqueue('https://www.instagram.com'),b=q.open('https://example.org/work'),c=q.enqueue('https://www.facebook.com');q.claim(b.id);assert.throws(()=>q.cancelPending(b.id));assert.equal(q.cancelPending(c.id).ok,true);assert.equal(q.status(c.id).status,'cancelled');assert.throws(()=>q.claim(c.id));now=1100;const list=q.activity();const expired=list.find(x=>x.id===a.id);assert.equal(expired.status,'expired');assert.equal(expired.diagnostic.priorReason,'outside_automatic_scope');assert.equal(expired.result,undefined);assert.equal(list.find(x=>x.id===b.id).diagnostic.reason,'execution_unconfirmed');assert.equal(q.pending().length,0);});
+
+const sharedSnapshot='11111111-1111-4111-8111-111111111111';
+function shared(q,elements,snapshot=sharedSnapshot){const j=q.enqueue('https://example.org');q.claim(j.id);q.finish(j.id,{status:'completed',results:[{op:'inspect',snapshot,elements}]});return j.id}
+test('universal action uses one exact locally shared inspection and requires verified fill',()=>{
+ const q=createDirectQueue();const source=shared(q,[{id:0,tag:'input',type:'text',label:'Project title'}]);
+ assert.equal(q.sharedTabs()[0].actionAvailable,true);
+ const j=q.action({source,element:0,op:'fill',value:'Synthetic text'});
+ assert.equal(q.pending().length,0);
+ assert.equal(q.pending({supervised:true})[0].steps[0].snapshot,sharedSnapshot);
+ assert.equal(q.sharedTabs()[0].actionAvailable,false);
+ assert.throws(()=>q.action({source,element:0,op:'fill',value:'duplicate'}));
+ q.claim(j.id);q.finish(j.id,{status:'completed',results:[{op:'fill',ok:true,verified:true,value:'must not be returned'}]});
+ assert.deepEqual(q.status(j.id).result,[{op:'fill',ok:true,verified:true}]);
+ assert.throws(()=>q.claim(j.id));
+});
+test('universal rejects missing or expired inspection, duplicate identifiers, credentials and submit controls',()=>{
+ let now=1000;const q=createDirectQueue({clock:()=>now,ttl:300000,limit:30});
+ const auto=q.enqueue('https://example.org');q.claim(auto.id);q.finish(auto.id,{status:'completed',results:[{op:'inspect',elements:[{id:0,tag:'input',type:'text',label:'Title'}]}]});
+ assert.throws(()=>q.action({source:auto.id,element:0,op:'fill',value:'text'}));
+ for(const elements of [[{id:0,tag:'input',type:'password',label:'Password'}],[{id:0,tag:'button',type:'submit',label:'Apply'}],[{id:0,tag:'button',type:'button',label:'Publish'}],[{id:0,tag:'a',label:'Delete account'}],[{id:0,tag:'input',type:'text',label:'Title'},{id:0,tag:'input',type:'text',label:'Other'}]]){
+ const source=shared(q,elements);
+ assert.throws(()=>q.action({source,element:0,op:elements[0].tag==='input'?'fill':'click',...(elements[0].tag==='input'?{value:'x'}:{})}));
+ }
+ const source=shared(q,[{id:0,tag:'input',type:'text',label:'Title'}]);now+=120001;
+ assert.throws(()=>q.action({source,element:0,op:'fill',value:'x'}));
+});
+test('universal click requires a shared non-submit control; unverified completion fails',()=>{
+ const q=createDirectQueue();
+ const source=shared(q,[{id:0,tag:'button',type:'button',label:'Expand details'}]);
+ const click=q.action({source,element:0,op:'click'});q.claim(click.id);q.finish(click.id,{status:'completed',results:[{op:'click',ok:true}]});
+ assert.equal(q.status(click.id).status,'completed');
+ const next=shared(q,[{id:0,tag:'select',type:'select-one',label:'Country'}]);
+ const fill=q.action({source:next,element:0,op:'fill',value:'Colombia'});q.claim(fill.id);q.finish(fill.id,{status:'completed',results:[{op:'fill',ok:true,verified:false}]});
+ assert.equal(q.status(fill.id).status,'failed');
+});
