@@ -1,7 +1,7 @@
 import {reviewedEntryRequest} from './public-entry-routes.mjs';
 import {filePickerPresentation} from './file-picker-presentation.mjs';
 import {formSnapshotNodes} from './form-snapshot-order.mjs';
-import {buttonRole} from './form-control-diagnostics.mjs';
+import {buttonRole,dynamicControlKind} from './form-control-diagnostics.mjs';
 import {localWorkSites,localWorkRequestAllowed} from './local-work-sites.mjs';
 import {humanVerificationVisible} from './human-verification.mjs';
 import {validateFileSelection} from './form-attachment-policy.mjs';
@@ -82,7 +82,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
     if(!attachment&&sensitiveField(info))continue;
     const id=randomUUID();let href=null,external=null;if(info.href)try{const u=readViewURL(info.href);if(u.origin===s.origin&&(!s.demo||u.href===fixtureNext||u.href===fixture))href=u.href;else if(!s.demo&&!s.draftMode&&s.status===200)external=u.href}catch{}
     const draft=(s.demo||s.draftMode)&&canDraft(info)&&s.status===200;
-    const dynamicControl=(s.dynamicDraft||s.dynamicDemo)&&s.status===200&&info.tag==='button'&&info.type==='button'&&!info.disabled&&await handle.evaluate(e=>!e.hasAttribute('formaction')&&!e.hasAttribute('formmethod')&&!e.hasAttribute('formtarget')&&!!(e.getAttribute('aria-label')||e.innerText||'').trim());
+    const dynamicControl=(s.dynamicDraft||s.dynamicDemo)&&s.status===200&&info.tag==='button'&&!!dynamicControlKind(await dynamicButtonInfo(handle),s.page.url());
     const toggle=(s.demo||s.draftMode)&&s.status===200&&info.tag==='input'&&['checkbox','radio'].includes(info.type)&&!info.disabled&&!info.readOnly;
     const visual=await handle.evaluate(e=>{
      const r=e.getBoundingClientRect(),left=Math.max(0,r.left),top=Math.max(0,r.top),right=Math.min(innerWidth,r.right),bottom=Math.min(innerHeight,r.bottom);
@@ -95,6 +95,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   return {session:s.id,snapshot:s.snapshot,demo:s.demo,draftMode:s.draftMode,dynamicDraft:!!s.dynamicDraft,stagedOffline:!!s.stagedOffline,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),title:await s.page.title(),status:s.status,outcome:pageOutcome(s.status),resourceDiagnostics:s.resources.snapshot(),...(rendering?{rendering}:{}),text:(await s.page.locator('body').innerText({timeout:5000})).slice(0,5000),elements:fields};
  }
  async function recordNavigation(s,r){s.status=r?.status()??null;s.statuses ||= new Map();s.statuses.set(s.page,s.status);return inspect(s)}
+ async function dynamicButtonInfo(handle){return handle.evaluate(e=>({connected:e.isConnected,tag:e.tagName.toLowerCase(),type:e.type,disabled:e.disabled||e.getAttribute('aria-disabled')==='true',associatedForm:!!e.form,override:['formaction','formmethod','formtarget','formenctype','formnovalidate'].some(a=>e.hasAttribute(a)),label:(e.getAttribute('aria-label')||e.innerText||'').trim().slice(0,160)}));}
  async function navigate(s,url){const r=await s.page.goto(url,{waitUntil:'domcontentloaded',timeout:30000});return recordNavigation(s,r)}
  async function navigationGuard(s,discard){
   if(!(s.demo||s.draftMode))return null;
@@ -389,18 +390,19 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   await assertSafePage(s);
   if(!(s.dynamicDraft||s.dynamicDemo)||s.status!==200)throw new StaleReferenceError('Dynamic draft required');
   const r=findRef(ref,s.snapshot,s.refs,element);
-  if(r.info.tag!=='button'||r.info.type!=='button'||!await r.handle.isVisible())throw new StaleReferenceError('Explicit non-submit button required');
-  const info=await r.handle.evaluate(e=>({valid:e.isConnected&&!e.disabled&&e.type==='button'&&!e.hasAttribute('formaction')&&!e.hasAttribute('formmethod')&&!e.hasAttribute('formtarget'),label:(e.getAttribute('aria-label')||e.innerText||'').trim().slice(0,160)}));
-  if(!info.valid||!info.label)throw new StaleReferenceError('Button unavailable');
-  return {session:s.id,snapshot:s.snapshot,element,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),label:info.label,demo:s.demo};
+  if(r.info.tag!=='button'||!await r.handle.isVisible())throw new StaleReferenceError('Explicit non-submit button required');
+  const info=await dynamicButtonInfo(r.handle);const kind=dynamicControlKind(info,s.page.url());
+  if(!kind)throw new StaleReferenceError('Button unavailable');
+  return {session:s.id,snapshot:s.snapshot,element,tab:s.tabs.indexOf(s.page)+1,url:s.page.url(),label:info.label,kind,demo:s.demo};
  }),
  dynamicControlClick:(id,ref,element,expected)=>run(id,async s=>{
   await assertSafePage(s);
   if(!(s.dynamicDraft||s.dynamicDemo)||s.status!==200)throw new StaleReferenceError('Dynamic draft required');
   const r=findRef(ref,s.snapshot,s.refs,element);
-  const valid=await r.handle.evaluate((e,label)=>e.isConnected&&!e.disabled&&e.tagName==='BUTTON'&&e.type==='button'&&!e.hasAttribute('formaction')&&!e.hasAttribute('formmethod')&&!e.hasAttribute('formtarget')&&(e.getAttribute('aria-label')||e.innerText||'').trim().slice(0,160)===label,expected.label);
+  const info=await dynamicButtonInfo(r.handle);const kind=dynamicControlKind(info,s.page.url());
+  const valid=!!kind&&kind===expected.kind&&info.label===expected.label&&await r.handle.isVisible();
   if(!valid||expected.session!==s.id||expected.snapshot!==s.snapshot||expected.element!==element||expected.url!==s.page.url()||expected.tab!==s.tabs.indexOf(s.page)+1)throw new StaleReferenceError('Control changed');
-  const before=s.page.url();if(s.localView)s.stagedOffline=true;s.localInteraction={blocked:0};
+  const before=s.page.url();if(s.localView||kind==='reviewed_form_expansion'){s.stagedOffline=true;s.visualAssetsFrozen=true;}s.localInteraction={blocked:0};
   let blocked=0;
   try{await r.handle.click({timeout:5000});await s.page.waitForTimeout(300);if(s.page.url()!==before)throw new StaleReferenceError('Unexpected navigation');blocked=s.localInteraction.blocked}
   finally{s.localInteraction=null}
