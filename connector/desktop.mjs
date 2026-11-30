@@ -183,6 +183,19 @@ server.tool('ecoagent_attach_documents','Select approved exact files in a draft 
  const docs=[];try{for(const id of args.documents)docs.push(vault.get(id));return await live.attachDocuments(args.session,args.snapshot,args.element,docs)}finally{for(const d of docs)d.buffer.fill(0)}
 }));
 server.tool('ecoagent_probe_submission','Offline diagnostic: click an inspected dynamic submit button while blocking every network request. Returns only bounded AJAX request metadata, not body or approval. May change the local draft; never sends.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,snapshot,element})=>exclusive('ecoagent_probe_submission',()=>live.probeSubmission(session,snapshot,element)));
+server.tool('ecoagent_prepare_ajax_submission','Request local approval for a single previously observed same-origin AJAX JSON or URL-encoded POST. Exact body digest and current button are bound; no submission.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_prepare_ajax_submission',async()=>{
+ await ensureLocalUI();const plan=await live.ajaxSubmissionPlan(args.session,args.snapshot,args.element);
+ const digest=createHash('sha256').update(JSON.stringify(plan)).digest('hex');
+ const description='Submit AJAX '+plan.url+' to '+plan.action+' ('+plan.candidate.bytes+' bytes, exact payload)'+(plan.demo?' OFFLINE TEST ONLY':'');
+ const a=approvals.request({session:args.session,action:'form-submit',description,digest,notAfter:plan.expires});
+ return {approval:a.id,state:a.state,expires:a.expires,target:plan.action,demo:plan.demo};
+}));
+server.tool('ecoagent_submit_ajax','Execute one locally approved browser-generated AJAX POST if its exact request matches the diagnostic. No replay, redirects or retries; HTTP response is not confirmation.',{...liveRef,approval:sessionId},{readOnlyHint:false,destructiveHint:true,openWorldHint:true},async(args)=>exclusive('ecoagent_submit_ajax',async()=>{
+ const plan=await live.ajaxSubmissionPlan(args.session,args.snapshot,args.element);
+ const digest=createHash('sha256').update(JSON.stringify(plan)).digest('hex');
+ approvals.consume(args.approval,{session:args.session,action:'form-submit',digest});
+ return live.submitAjax(args.session,args.snapshot,args.element,plan);
+}));
 server.tool('ecoagent_prepare_submission','Prepare exact native POST form for one local approval; no submission. Dynamic drafts must match the authorized request body. Only authorized applications.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_prepare_submission',async()=>{
  await ensureLocalUI();const plan=await live.submissionPlan(args.session,args.snapshot,args.element);
  const digest=createHash('sha256').update(JSON.stringify(plan)).digest('hex');

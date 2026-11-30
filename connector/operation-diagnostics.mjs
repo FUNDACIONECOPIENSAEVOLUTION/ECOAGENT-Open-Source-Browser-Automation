@@ -1,6 +1,6 @@
 // Exact allowlist: do not return exception text, paths, URLs or credentials.
 const codes=new Map([
- ['Browser busy','operation_busy'],['Unsupported submission target','submission_target_unsupported'],
+ ['Browser busy','operation_busy'],['AJAX candidate unavailable','ajax_candidate_unavailable'],['AJAX candidate unsupported','ajax_candidate_unsupported'],['Unsupported submission target','submission_target_unsupported'],
  ['Submission control unavailable','submission_control_unavailable'],['Submission form invalid','submission_form_invalid'],['Submission required fields incomplete','submission_required_fields_incomplete'],['Submission form inspection failed','submission_form_inspection_failed'],
  ['Field value exceeds maximum length','field_length_exceeded'],['Field changed','stale_reference'],['Field editing failed','field_editing_failed'],['Select option unavailable','select_option_unavailable'],['Select option ambiguous','select_option_ambiguous'],['Select requires manual review','select_manual_review'],
  ['Custom editor requires submission review','custom_editor_submission_requires_review'],['Human verification required','human_verification_required'],['Verification dependency blocked','verification_dependency_blocked'],

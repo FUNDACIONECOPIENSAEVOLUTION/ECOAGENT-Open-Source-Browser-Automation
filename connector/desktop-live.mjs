@@ -18,7 +18,7 @@ import {sensitiveField} from '../privacy.mjs';
 import {createHash} from 'node:crypto';
 import {createPostPermit,submissionRedirect,createReceiptReadPermit} from './submission-permit.mjs';
 import {nativePostMatches} from './native-post.mjs';
-import {createAjaxProbe} from './ajax-probe.mjs';
+import {createAjaxProbe,createAjaxExecutionPermit,executableAjaxCandidate} from './ajax-probe.mjs';
 import {authEndpoint,safeAuthRedirect,canRenewAuthPermit} from './human-auth-policy.mjs';
 import {createSubmissionLedger} from './submission-ledger.mjs';
 import {storeReceipt,storeResponseEvidence} from './receipt-store.mjs';
@@ -110,6 +110,17 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   if((changed||s.editorEditedPages?.has(s.page))&&!discard)return {blocked:true,reason:'unsaved_draft',changedFields:changed+(s.editorEditedPages?.has(s.page)?1:0),session:s.id,snapshot:s.snapshot,submitted:false};
   return null;
  }
+ async function ajaxSubmissionPlan(s,ref,element){
+  await assertSafePage(s);
+  const p=s.ajaxCandidate;
+  if(!p||p.expires<=Date.now()||p.snapshot!==ref||p.element!==element||p.url!==s.page.url()||p.tab!==s.tabs.indexOf(s.page)+1||s.snapshot!==ref||s.handoff||s.humanAuth||s.authenticatedPreviewBlocked||s.localView||s.lastSubmission?.attempted||!s.stagedOffline||s.status!==200||!(s.dynamicDraft||s.dynamicDemo))throw new StaleReferenceError('AJAX candidate unavailable');
+  if(!s.demo&&verificationDependencyBlocked(s.resources.snapshot()))throw new StaleReferenceError('Verification dependency blocked');
+  if(!s.demo&&s.editorEditedPages?.has(s.page))throw new StaleReferenceError('Custom editor requires submission review');
+  const r=findRef(ref,s.snapshot,s.refs,element);
+  const valid=await r.handle.evaluate(e=>e.isConnected&&!e.disabled&&e.type==='submit'&&!!e.form&&e.form.checkValidity()&&!['formaction','formmethod','formenctype','formtarget','formnovalidate'].some(a=>e.hasAttribute(a))&&(!e.form.target||e.form.target==='_self')).catch(()=>false);
+  if(!valid||!await r.handle.isVisible())throw new StaleReferenceError('Submission form invalid');
+  return p;
+ }
  async function submissionPlan(s,ref,element){
   await assertSafePage(s);
   if(s.editorEditedPages?.has(s.page))throw new StaleReferenceError('Custom editor requires submission review');
@@ -200,7 +211,24 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
    const c=await browser.newContext({acceptDownloads:demo,serviceWorkers:'block',javaScriptEnabled:s.dynamicDemo||s.dynamicDraft||(!demo&&!draftMode)});
    await c.route('**/*',async r=>{
     const req=r.request();
-    if(s.ajaxProbe){let mainFrame=false;try{mainFrame=req.frame()===s.page.mainFrame()}catch{}s.ajaxProbe.observe({url:req.url(),method:req.method(),type:req.resourceType(),mainFrame,body:req.postDataBuffer(),contentType:req.headers()['content-type']});return r.abort()}
+    if(s.ajaxProbe||s.ajaxExecution){
+     let mainFrame=false;try{mainFrame=req.frame()===s.page.mainFrame()}catch{}
+     const metadata={url:req.url(),method:req.method(),type:req.resourceType(),mainFrame,body:['POST','PUT','PATCH','DELETE'].includes(req.method())?req.postDataBuffer():null,contentType:req.headers()['content-type']};
+     if(s.ajaxProbe){s.ajaxProbe.observe(metadata);return r.abort()}
+     const ex=s.ajaxExecution;
+     if(!ex.permit.consume(metadata))return r.abort();
+     ex.attempted=true;
+     try{
+      if(demo){ex.httpStatus=200;ex.mime='application/json';await r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({ok:true,reference:'ECOAGENT-OFFLINE-ONLY'})});return}
+      const res=await r.fetch({maxRedirects:0,maxRetries:0,timeout:15000});
+      try{
+       ex.httpStatus=res.status();const mime=String(res.headers()['content-type']||'').split(';')[0].trim().toLowerCase();ex.mime=/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(mime)?mime:null;
+       if(res.status()>=300&&res.status()<400)return await r.fulfill({status:409,contentType:'text/plain',body:'AJAX redirect requires manual review'});
+       return await r.fulfill({response:res});
+      }finally{await res.dispose()}
+     }catch{await r.abort().catch(()=>{})}finally{ex.finish()}
+     return
+    }
     if(s.localView){
      if(s.localInteraction)s.localInteraction.blocked++;
      if(!localWorkRequestAllowed({raw:req.url(),origin:s.origin,method:req.method(),type:req.resourceType(),body:req.postDataBuffer(),enabled:localWorkSites.enabled(s.origin),stagedOffline:s.stagedOffline,localInteraction:!!s.localInteraction})){s.resources.record('policy_block',req.resourceType(),req.url());return r.abort()}
@@ -464,11 +492,38 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
   const r=findRef(ref,s.snapshot,s.refs,element);
   const valid=await r.handle.evaluate(e=>e.isConnected&&!e.disabled&&e.type==='submit'&&!!e.form&&e.form.checkValidity()&&!e.hasAttribute('formaction')&&!e.hasAttribute('formmethod')&&!e.hasAttribute('formtarget')&&!e.formNoValidate).catch(()=>false);
   if(!valid||!await r.handle.isVisible())throw new StaleReferenceError('Submission form invalid');
-  const before=s.page.url(),probe=createAjaxProbe(s.origin);
-  s.stagedOffline=true;s.visualAssetsFrozen=true;s.ajaxProbe=probe;
-  try{await r.handle.click({timeout:5000});await s.page.waitForTimeout(1200)}catch{}finally{s.ajaxProbe=null}
-  const result=probe.result();const state=s.page.url()===before?await inspect(s):null;
-  return {...result,session:s.id,demo:s.demo,pageChanged:s.page.url()!==before,...(state?{snapshot:state.snapshot}:{}),localDraftMayHaveChanged:true};
+  const before=s.page.url(),probe=createAjaxProbe(s.origin),target=await r.handle.evaluateHandle(e=>e);
+  s.ajaxCandidate=null;s.stagedOffline=true;s.visualAssetsFrozen=true;s.ajaxProbe=probe;
+  try{
+   try{await r.handle.click({timeout:5000});await s.page.waitForTimeout(1200)}catch{}finally{s.ajaxProbe=null}
+   const result=probe.result(),state=s.page.url()===before?await inspect(s):null;
+   let matched=null;
+   if(result.singleCandidate&&executableAjaxCandidate(result.candidates[0])&&state&&!state.blocked){
+    for(const [element,x] of s.refs){if(x.info.type==='submit'&&await x.handle.evaluate((e,t)=>e===t&&e.isConnected,target).catch(()=>false)){matched=element;break}}
+   }
+   if(matched){
+    const candidate=result.candidates[0];
+    s.ajaxCandidate={session:s.id,snapshot:s.snapshot,element:matched,url:before,tab:s.tabs.indexOf(s.page)+1,action:candidate.endpoint,demo:s.demo,digest:candidate.digest,dedupeDigest:createHash('sha256').update(JSON.stringify(['ajax-application',before])).digest('hex'),candidate,expires:Date.now()+180000};
+   }
+   return {...result,session:s.id,demo:s.demo,pageChanged:s.page.url()!==before,...(state?{snapshot:state.snapshot}:{}),...(matched?{element:matched,executionAvailable:true,expires:s.ajaxCandidate.expires}:{executionAvailable:false}),localDraftMayHaveChanged:true};
+  }finally{await target.dispose().catch(()=>{})}
+ }),
+ ajaxSubmissionPlan:(id,ref,element)=>run(id,s=>ajaxSubmissionPlan(s,ref,element)),
+ submitAjax:(id,ref,element,expected)=>run(id,async s=>{
+  const plan=await ajaxSubmissionPlan(s,ref,element);if(JSON.stringify(plan)!==JSON.stringify(expected))throw new StaleReferenceError('Form changed');
+  const r=findRef(ref,s.snapshot,s.refs,element),entry=ledger.reserve(plan);
+  const permit=createAjaxExecutionPermit(plan.candidate,s.origin);
+  let finish,timer;const completion=new Promise(resolve=>{finish=resolve});
+  const ex={permit,attempted:false,httpStatus:null,mime:null,finish};s.ajaxExecution=ex;s.ajaxCandidate=null;
+  try{
+   try{await r.handle.click({timeout:5000})}catch{}
+   await Promise.race([completion,new Promise(resolve=>{timer=setTimeout(resolve,18000)})]);
+  }finally{
+   clearTimeout(timer);permit.cancel();s.ajaxExecution=null;
+   s.lastSubmission=ledger.record(entry.id,{attempted:ex.attempted,httpStatus:ex.httpStatus,blockedReason:!ex.attempted&&permit.rejected()?'submission_payload_mismatch':undefined});
+   s.ajaxEvidence={id:entry.id,mime:ex.mime,responseObserved:Number.isInteger(ex.httpStatus),transport:'ajax'};
+  }
+  return {...s.lastSubmission,transport:'ajax',requiresReceiptReview:true};
  }),
  submissionPlan:(id,ref,element)=>run(id,s=>submissionPlan(s,ref,element)),
  submitForm:(id,ref,element,expected)=>run(id,async s=>{
@@ -486,6 +541,7 @@ export function createLive(root,{ttl=600000,onClose=()=>{},visible=false,ledger=
  submissionEvidence:(id)=>run(id,async s=>{
   if(!s.lastSubmission)throw new StaleReferenceError('No submission attempt');
   const entry=s.lastSubmission;
+  if(s.ajaxEvidence?.id===entry.id)return {...entry,...s.ajaxEvidence,evidenceAvailable:entry.attempted&&s.ajaxEvidence.responseObserved,confirmed:false,submitted:false,requiresReceiptReview:true};
   if(!entry.attempted||entry.httpStatus===null)return {...entry,evidenceAvailable:false};
   await assertSafePage(s);
   const url=readViewURL(s.page.url());if(url.href!==(entry.responseURL??entry.endpoint))return {...entry,evidenceAvailable:false,reason:'page_changed'};
