@@ -34,6 +34,7 @@ const submitLive=createLive(root);const initial=await submitLive.open('',true);t
 
 const dynamicLive=createLive(root);const dynamicPage=await dynamicLive.open('',true,false,true);try{const button=dynamicPage.elements.find(e=>e.label==='Add details');assert.equal(button.dynamicControl,true);const plan=await dynamicLive.dynamicControlPlan(dynamicPage.session,dynamicPage.snapshot,button.id);const expanded=await dynamicLive.dynamicControlClick(dynamicPage.session,dynamicPage.snapshot,button.id,plan);assert.ok(expanded.elements.some(e=>e.label==='Summary'));assert.equal(expanded.submitted,false);const submit=expanded.elements.find(e=>e.label==='Submit');assert.equal(submit.dynamicControl,false);await assert.rejects(dynamicLive.dynamicControlPlan(expanded.session,expanded.snapshot,submit.id));console.log('DYNAMIC NON-SUBMIT CONTROL OK')}finally{await dynamicLive.close(dynamicPage.session)}
 
+for(const multipart of [false,true]){
 const ajaxLive=createLive(root);let ajaxPage=await ajaxLive.open('',true,false,true);
 const ajaxApprovals=createApprovals(),ajaxUI=await startApprovalUI(ajaxApprovals,{port:0});
 try{
@@ -45,7 +46,14 @@ try{
  ajaxPage=await ajaxLive.click(ajaxPage.session,ajaxPage.snapshot,field('Next stage').id);
  await fill('Budget','500');
  ajaxPage=await ajaxLive.click(ajaxPage.session,ajaxPage.snapshot,field('Previous stage').id);
+ if(multipart){
+  const bytes=Buffer.from('Synthetic attachment bytes');
+  const doc={id:'synthetic',name:'cv.txt',mimeType:'text/plain',buffer:bytes,size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
+  const attached=await ajaxLive.attachDocument(ajaxPage.session,ajaxPage.snapshot,field('AJAX sample attachment').id,doc);
+  assert.equal(attached.attached,true);assert.equal(attached.externalUploadConfirmed,false);
+ }
  const probe=await ajaxLive.probeSubmission(ajaxPage.session,ajaxPage.snapshot,field('Submit').id);
+ assert.equal(probe.candidates[0]?.mime,multipart?'multipart/form-data':'application/json');
  assert.equal(probe.executionAvailable,true,JSON.stringify(probe));
  const plan=await ajaxLive.ajaxSubmissionPlan(ajaxPage.session,probe.snapshot,probe.element);
  const request={session:ajaxPage.session,action:'form-submit',description:'OFFLINE synthetic AJAX submission',digest:createHash('sha256').update(JSON.stringify(plan)).digest('hex'),notAfter:plan.expires};
@@ -56,5 +64,6 @@ try{
  assert.equal(outcome.attempted,true,JSON.stringify(outcome));assert.equal(outcome.httpStatus,200);assert.equal(outcome.demo,true);assert.equal(outcome.confirmed,false);
  const evidence=await ajaxLive.submissionEvidence(ajaxPage.session);assert.equal(evidence.evidenceAvailable,true);assert.equal(evidence.transport,'ajax');assert.equal(evidence.confirmed,false);
  await assert.rejects(ajaxLive.submitAjax(ajaxPage.session,probe.snapshot,probe.element,plan),/candidate unavailable/);
- console.log('OFFLINE APPROVED ONE-SHOT AJAX POST AND RESPONSE METADATA OK');
+ console.log('OFFLINE APPROVED ONE-SHOT AJAX '+(multipart?'MULTIPART':'JSON')+' POST AND RESPONSE METADATA OK');
 }finally{await ajaxLive.close(ajaxPage.session).catch(()=>{});await ajaxUI.close()}
+}

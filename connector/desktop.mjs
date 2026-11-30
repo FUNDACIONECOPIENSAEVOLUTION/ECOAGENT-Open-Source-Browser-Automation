@@ -183,10 +183,10 @@ server.tool('ecoagent_attach_documents','Select approved exact files in a draft 
  const docs=[];try{for(const id of args.documents)docs.push(vault.get(id));return await live.attachDocuments(args.session,args.snapshot,args.element,docs)}finally{for(const d of docs)d.buffer.fill(0)}
 }));
 server.tool('ecoagent_probe_submission','Offline diagnostic: click an inspected dynamic submit button while blocking every network request. Returns only bounded AJAX request metadata, not body or approval. May change the local draft; never sends.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({session,snapshot,element})=>exclusive('ecoagent_probe_submission',()=>live.probeSubmission(session,snapshot,element)));
-server.tool('ecoagent_prepare_ajax_submission','Request local approval for a single previously observed same-origin AJAX JSON or URL-encoded POST. Exact body digest and current button are bound; no submission.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_prepare_ajax_submission',async()=>{
+server.tool('ecoagent_prepare_ajax_submission','Request local approval for a single previously observed same-origin AJAX JSON, URL-encoded or multipart POST. Exact body or canonical file/field digest and current button are bound; no submission.',liveRef,{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async(args)=>exclusive('ecoagent_prepare_ajax_submission',async()=>{
  await ensureLocalUI();const plan=await live.ajaxSubmissionPlan(args.session,args.snapshot,args.element);
  const digest=createHash('sha256').update(JSON.stringify(plan)).digest('hex');
- const description='Submit AJAX '+plan.url+' to '+plan.action+' ('+plan.candidate.bytes+' bytes, exact payload)'+(plan.demo?' OFFLINE TEST ONLY':'');
+ const description='Submit AJAX '+plan.url+' to '+plan.action+' ('+plan.candidate.bytes+' bound bytes, verified payload)'+(plan.demo?' OFFLINE TEST ONLY':'');
  const a=approvals.request({session:args.session,action:'form-submit',description,digest,notAfter:plan.expires});
  return {approval:a.id,state:a.state,expires:a.expires,target:plan.action,demo:plan.demo};
 }));
