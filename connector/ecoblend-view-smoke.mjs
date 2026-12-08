@@ -11,13 +11,12 @@ const browser=await chromium.launch({channel:'chrome',headless:true});
 try{
  const context=await browser.newContext({viewport:{width:1100,height:850},acceptDownloads:false,serviceWorkers:'block'});
  const blocked=[];
- await context.route('**/*',r=>{const q=r.request();if(allowedViewerRequest(q.url(),q.method()))return r.continue();blocked.push(q.resourceType());return r.abort()});
+ await context.route('**/*',r=>{const q=r.request();if(!allowedViewerRequest(q.url(),q.method())){blocked.push(q.resourceType());return r.abort()}try{const response=await r.fetch({maxRedirects:0,timeout:15000});if(response.status()>=300&&response.status()<400){blocked.push('redirect');return r.abort()}return await r.fulfill({response})}catch{return r.abort()}});
  await context.routeWebSocket('**/*',ws=>ws.close());
  const page=await context.newPage();const errors=[];
  page.on('pageerror',()=>errors.push('pageerror'));
  page.on('requestfailed',q=>{if(allowedViewerRequest(q.url(),q.method()))errors.push('local_request_failed')});
  await page.goto(origin+'/',{waitUntil:'domcontentloaded',timeout:15000});
- const status=page.locator('#activeModel');
  const catalog=async()=>{const r=await context.request.get(origin+'/api/projects',{maxRedirects:0,timeout:10000});if(!r.ok())throw Error('Catalog unavailable');const d=await r.json();if(d.version!=='0.9.16'||!Array.isArray(d.projects))throw Error('Unsupported viewer version');return d.projects};
  const rows=await catalog();
  if(!rows.length)throw Error('No active projects');
@@ -28,6 +27,9 @@ try{
  const id=/^\/model\/(job-[A-Za-z0-9_-]+)\/demo\.glb$/.exec(value)?.[1];
  const row=rows.find(x=>x.id===id);
  if(!row||row.revision==null)throw Error('Project revision unavailable');
+ // Explicitly reload the selected model with automatic following disabled.
+ await page.locator('#jobs').selectOption(value);
+ await page.waitForFunction(()=>document.querySelector('#activeModel')?.textContent.startsWith('Mostrando '),{},{timeout:30000});
  const count=await page.locator('#objects button').count();if(!count)throw Error('No visible model mesh inventory');
  await mkdir(out,{recursive:true});
  for(const view of ['iso','front','side','top']){
