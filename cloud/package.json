@@ -9,5 +9,6 @@
   },
   "dependencies": {
     "playwright": "1.51.1"
-  }
+  },
+  "license": "MIT"
 }
