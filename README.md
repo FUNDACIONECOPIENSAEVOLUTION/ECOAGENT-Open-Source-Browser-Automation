@@ -43,3 +43,9 @@ Ejecute `node bridge.mjs` para recibir lotes de clientes locales con autorizaci�
 
 ## Cloud 0.6
 Remote single-operator preview with compact batches and automated protocol checks. [Cloud documentation](docs/CLOUD.md). Not deployed; no production or authenticated browsing yet.
+
+## Licencia / License
+
+El código propio y la documentación técnica de ECOAGENT se distribuyen bajo la licencia [MIT](LICENSE). Se permite usar, modificar y redistribuir el software, incluso comercialmente, conservando los avisos exigidos por la licencia. Los logos y la identidad institucional no se incluyen en la autorización de marca; las dependencias y materiales de terceros mantienen sus licencias. Véase [NOTICE.md](NOTICE.md).
+
+Original software and technical documentation are licensed under MIT. Third-party materials and branding are covered by their respective notices. Contributions are welcome; please retain applicable copyright notices and submit changes through pull requests.
