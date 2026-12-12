@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {grant,revoke,operation} from './ecoblend-live-review-linux.mjs';
+import {grant,revoke,operation,classifyCapture} from './ecoblend-live-review-linux.mjs';
 test('bounded local project capture, image validation, expiry and revocation',{skip:process.platform!=='linux'},async t=>{
  const root=await mkdtemp(join(tmpdir(),'eco-live-'));t.after(()=>rm(root,{recursive:true,force:true}));
  const job='job-studio-test',id='review-test',p=join(root,id),views=['front','side','top','iso'];
@@ -30,4 +30,18 @@ test('revoked during capture never becomes readable',{skip:process.platform!=='l
  await grant('job-studio-test',{root});
  await assert.rejects(operation({action:'capture'},{root,run:async()=>{await revoke(root);throw Error('revoked')}}));
  await assert.rejects(operation({action:'view',view:'iso'},{root}));
+});
+
+test('capture errors return fixed categories, never raw paths or logs',()=>{
+ assert.equal(classifyCapture('Local 8788 / ECONNREFUSED private-token'),'viewer_unavailable');
+ assert.equal(classifyCapture('8788 ocupado por un servicio sin identificar'),'viewer_conflict');
+ assert.equal(classifyCapture('Revisar Three.js o WebGL (TimeoutError)'),'webgl_or_model_error');
+ assert.equal(classifyCapture('arbitrary credential data'),'capture_failed');
+});
+test('failed capture exposes sanitized status and consumes one attempt',{skip:process.platform!=='linux'},async t=>{
+ const root=await mkdtemp(join(tmpdir(),'eco-live-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ await grant('job-studio-test',{root});
+ await assert.rejects(operation({action:'capture'},{root,run:async()=>{throw Error('viewer_unavailable')}}));
+ const s=await operation({action:'status'},{root});
+ assert.equal(s.meta.lastFailure,'viewer_unavailable');assert.equal(s.meta.remaining,2);
 });
