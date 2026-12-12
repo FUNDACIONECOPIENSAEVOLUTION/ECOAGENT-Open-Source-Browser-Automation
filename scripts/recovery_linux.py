@@ -2,7 +2,7 @@
 """ECOAGENT Recovery Linux: read-only diagnosis or explicitly authorized foreground tunnel.
 No installs, credential writes, process-wide kills or Windows operations.
 """
-import argparse, getpass, http.client, json, os, pathlib, re, shlex, shutil, signal, subprocess, sys, tempfile, urllib.request, urllib.error
+import argparse, getpass, http.client, json, os, pathlib, re, shlex, shutil, signal, subprocess, sys, tempfile, time, urllib.request, urllib.error
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 TUNNEL=ROOT/"tools/tunnel-client/tunnel-client"
 NODE=pathlib.Path.home()/".local/ecoagent-node/bin/node"
@@ -70,7 +70,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 def models_status(key):
     # Direct TLS, fixed official host, no redirect or response body returned.
-    if not key:return None
+    if not key or '\n' in key or '\r' in key:return None
     request=urllib.request.Request("https://api.openai.com/v1/models",headers={"Authorization":"Bearer "+key})
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect()).open(request,timeout=12) as r:return r.status
@@ -104,7 +104,7 @@ def diagnose(validate=False):
         data["models_http"]=models_status(key)
     print(json.dumps(data,indent=2),flush=True)
 def connect():
-    if tunnel_pids():raise SystemExit("Ya hay un tunnel-client local; no se inicia otro. Identifique primero el runtime Linux.")
+    if tunnel_pids() or command(['ss','-ltnp'])[0]!=0:raise SystemExit("Existe un túnel local o no se pueden verificar procesos/puertos; no se inicia otro.")
     if not TUNNEL.is_file() or not NODE.is_file():raise SystemExit("Faltan rutas existentes; no se reinstala.")
     if not mcp_local().get("ok"):raise SystemExit("MCP local no verificado.")
     tid=getpass.getpass("ID del túnel exclusivo de Linux (NO el de Windows): ").strip()
@@ -125,6 +125,11 @@ def connect():
     with tempfile.TemporaryDirectory(prefix="ecoagent-linux-recovery-") as tmp:
         url=pathlib.Path(tmp)/"health.url"
         args=[TUNNEL,"run","--admin-ui.enabled","--control-plane.tunnel-id",tid,"--mcp.command",cmd,"--health.listen-addr","127.0.0.1:0","--health.url-file",str(url)]
+        # Check the exact local target and credential presence before starting.
+        rc,preflight=command([TUNNEL,"doctor",*args[2:]],timeout=45,env=env)
+        print("Doctor:",{"ok":rc==0,"markers":markers(preflight)},flush=True)
+        if rc!=0:raise SystemExit("Doctor no aprobado. Consulte la documentación del binario instalado.")
+        if tunnel_pids():raise SystemExit("Otro runtime inició durante la comprobación; se cancela.")
         # Existing profile is not overwritten. No key is included in process arguments.
         # The foreground terminal owns this one runtime. Keep logs private.
         logdir=pathlib.Path.home()/".local/state/ecoagent-recovery"
@@ -138,6 +143,18 @@ def connect():
                 child=subprocess.Popen(args,cwd=ROOT,env=env,stdout=log,stderr=log,start_new_session=True)
                 print("Runtime Linux iniciado. Diagnóstico en otra terminal; cierre aquí para detener solamente este runtime.",flush=True)
                 print("No se ha comprobado comunicación remota.",flush=True)
+                for _ in range(50):
+                    if child.poll() is not None:break
+                    try:
+                        u=url.read_text().strip()
+                        m=re.fullmatch(r"http://127\.0\.0\.1:(\d+)/?",u)
+                        if m and 1<=int(m.group(1))<=65535:
+                            port=int(m.group(1))
+                            print("Panel de diagnóstico local: http://127.0.0.1:"+str(port)+"/ui#logs",flush=True)
+                            print("Diagnóstico inicial:",json.dumps(probe(port)),flush=True)
+                            break
+                    except OSError:pass
+                    time.sleep(.2)
                 return child.wait()
             except KeyboardInterrupt:return 0
             finally:
