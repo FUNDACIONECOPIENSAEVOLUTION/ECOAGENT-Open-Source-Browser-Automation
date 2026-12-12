@@ -15,7 +15,7 @@ const TTL=20*60*1000;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const base=()=>join(homedir(),'.local/state/ecoblend/reviews');
 const grantPath=root=>join(root,'.ecoagent-share.json');
-async function safeRead(path,max){
+export async function safeRead(path,max){
  const fd=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
  try{
   const st=await fd.stat();
@@ -32,7 +32,7 @@ async function safeRead(path,max){
   return buffer;
  }finally{await fd.close()}
 }
-async function folder(root,id){
+export async function folder(root,id){
  if(typeof id!=='string'||!ID.test(id))throw Error('Invalid review ID');
  const canonical=await realpath(root);
  const p=join(canonical,id);
@@ -40,12 +40,12 @@ async function folder(root,id){
  if(!st.isDirectory()||st.isSymbolicLink()||await realpath(p)!==p)throw Error('Invalid review directory');
  return p;
 }
-function parseReport(bytes){
+export function parseReport(bytes){
  const r=JSON.parse(bytes);
  if(!r||typeof r.job!=='string'||!JOB.test(r.job)||typeof r.revision!=='string'||!REV.test(r.revision)||!Number.isSafeInteger(r.meshes)||r.meshes<1||!Array.isArray(r.views)||r.views.length<4||r.views.length>6||new Set(r.views).size!==r.views.length||!r.views.every(v=>VIEWS.includes(v))||!['front','side','top','iso'].every(v=>r.views.includes(v))||!['orthographic','perspective'].includes(r.projection))throw Error('Invalid review report');
  return {job:r.job,revision:r.revision,meshes:r.meshes,views:r.views,projection:r.projection};
 }
-async function png(p,view){
+export async function png(p,view){
  if(!VIEWS.includes(view))throw Error('Invalid view');
  const bytes=await safeRead(join(p,view+'.png'),MAX);
  if(bytes.length<33||!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||bytes.toString('ascii',12,16)!=='IHDR'||bytes.readUInt32BE(8)!==13||!bytes.readUInt32BE(16)||!bytes.readUInt32BE(20)||bytes.readUInt32BE(16)>2048||bytes.readUInt32BE(20)>2048)throw Error('Invalid PNG');
