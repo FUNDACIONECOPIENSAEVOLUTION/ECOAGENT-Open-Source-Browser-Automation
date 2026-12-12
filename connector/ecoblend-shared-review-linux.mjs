@@ -51,9 +51,10 @@ async function png(p,view){
  if(bytes.length<33||!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||bytes.toString('ascii',12,16)!=='IHDR'||bytes.readUInt32BE(8)!==13||!bytes.readUInt32BE(16)||!bytes.readUInt32BE(20)||bytes.readUInt32BE(16)>2048||bytes.readUInt32BE(20)>2048)throw Error('Invalid PNG');
  return bytes;
 }
-export async function authorize(id,{root=base(),now=Date.now()}={}){
+export async function authorize(id,{root=base(),now=Date.now(),expectedJob}={}){
  const p=await folder(root,id);
  const report=await safeRead(join(p,'report.json'),16384),r=parseReport(report);
+ if(expectedJob!==undefined&&r.job!==expectedJob)throw Error('Capture belongs to a different project');
  const images={};
  for(const v of r.views)images[v]=hash(await png(p,v));
  const g={id,issued:now,expires:now+TTL,report:hash(report),images};
