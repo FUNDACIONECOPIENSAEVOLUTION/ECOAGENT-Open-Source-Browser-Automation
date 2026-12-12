@@ -27,5 +27,7 @@ export ECOAGENT_BROWSER_ENGINE=chromium
 # Enable the existing local approval interface; no approvals are granted here.
 export ECOAGENT_ENABLE_APPROVAL_UI=1
 export ECOAGENT_VISIBLE_BROWSER=1
+# Control-plane credentials belong to the tunnel runtime, not the browser child.
+unset CONTROL_PLANE_API_KEY OPENAI_API_KEY OPENAI_ADMIN_KEY
 cd "$ROOT"
 exec "$NODE" "$ROOT/connector/desktop.mjs"
