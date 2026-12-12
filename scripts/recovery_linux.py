@@ -85,12 +85,32 @@ def mcp_local():
             return {k:obj[k] for k in ("ok","profile","platform","architecture","version","browserEngine","tools","remoteVerified")}
     except (ValueError,KeyError):pass
     return {"ok":False,"remoteVerified":False}
+def recovery_log_markers():
+    root=pathlib.Path.home()/".local/state/ecoagent-recovery"
+    if not root.is_dir():return {}
+    files=[]
+    for p in root.glob("linux-*.log"):
+        try:
+            st=p.lstat()
+            if p.is_file() and not p.is_symlink() and st.st_uid==os.getuid():
+                files.append((st.st_mtime,p))
+        except OSError:pass
+    if not files:return {}
+    try:
+        p=max(files)[1]
+        fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        with os.fdopen(fd,"rb") as f:
+            f.seek(max(0,os.fstat(f.fileno()).st_size-262144))
+            return markers(f.read(262144).decode("utf-8","replace"))
+    except OSError:return {}
 def diagnose(validate=False):
     rc,branch=command(["git","branch","--show-current"])
     rc2,sha=command(["git","rev-parse","--short","HEAD"])
     pids=tunnel_pids()
     ss_rc,ss=command(["ss","-ltnp"])
     ports=ports_for(pids,ss)
+    aliases_rc,aliases=command([TUNNEL,"runtimes","list"])
+    known_aliases=[name for name in ("ecoagent-linux","ecoagent") if re.search(r"(?m)^"+name+r"\s+",aliases)]
     data={"profile":"ecoagent-linux","branch":branch.strip() if rc==0 and re.fullmatch(r"[\w./-]+\n?",branch.strip()) else "unverified",
           "commit":sha.strip() if rc2==0 and re.fullmatch(r"[a-f0-9]{7,40}",sha.strip()) else "unverified",
           "node":version([NODE,"--version"],r"v\d+\.\d+\.\d+"),"tunnel":version([TUNNEL,"--version"],r"v?\d+\.\d+\.\d+"),
@@ -98,6 +118,7 @@ def diagnose(validate=False):
           "playwright_cache":(pathlib.Path.home()/".cache/ecoagent/browsers").is_dir(),
           "local_mcp":mcp_local(),"runtime_processes":len(pids),"port_discovery_ok":ss_rc==0,
           "diagnostics":[{"port":p,"health":probe(p,v6)} for _,p,v6 in ports],
+          "known_local_aliases":known_aliases,"runtime_list_ok":aliases_rc==0,"recovery_log_markers":recovery_log_markers(),
           "credential_present":bool(local_key()),"remoteVerified":False}
     if validate:
         key=local_key() or getpass.getpass("Clave runtime Linux (no se mostrará): ")
@@ -130,6 +151,7 @@ def connect():
         print("Doctor:",{"ok":rc==0,"markers":markers(preflight)},flush=True)
         if rc!=0:raise SystemExit("Doctor no aprobado. Consulte la documentación del binario instalado.")
         if tunnel_pids():raise SystemExit("Otro runtime inició durante la comprobación; se cancela.")
+        url.unlink(missing_ok=True)
         # Existing profile is not overwritten. No key is included in process arguments.
         # The foreground terminal owns this one runtime. Keep logs private.
         logdir=pathlib.Path.home()/".local/state/ecoagent-recovery"
