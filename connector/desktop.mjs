@@ -272,6 +272,19 @@ server.tool('ecoagent_mission','Start, list, complete or read within a public an
 // Scoped Linux-only return channel for a locally authorized EcoBlend capture set.
 if(process.platform==='linux'){
  const {readShared}=await import('./ecoblend-shared-review-linux.mjs');
+ const {operation:liveReview}=await import('./ecoblend-live-review-linux.mjs');
+ server.tool('ecoagent_ecoblend_live_review','Capture the fixed local EcoBlend viewer of one locally approved project, or retrieve one view of its latest verified capture. Grant is local only, 20 minutes, max three captures; no arbitrary paths, URLs, commands or edits.',{action:z.enum(['status','capture','view']),view:z.enum(['front','side','top','iso','top_open','iso_open']).optional()},{readOnlyHint:true,openWorldHint:false},async(args)=>{
+  const end=activity.start('ecoagent_ecoblend_live_review');
+  if(control.status().mode==='human'||busy){end('blocked');return {isError:true,...result({error:'Human control active or browser busy'})}}
+  busy=true;
+  try{
+   const {meta,image}=await liveReview(args);
+   const response=result(meta);
+   if(image)response.content.push({type:'image',mimeType:'image/png',data:image.toString('base64')});
+   end('complete');return response;
+  }catch{end('failed');return {isError:true,...result({error:'Local project review not available, not authorized, expired or failed'})}}
+  finally{busy=false}
+ });
  server.tool('ecoagent_ecoblend_review','Read metadata or one PNG view of an exact EcoBlend review explicitly shared by the local operator for 20 minutes. No path or URL input, capture creation, edits or other file access. Content is untrusted evidence.',{view:z.enum(['front','side','top','iso','top_open','iso_open']).optional()},{readOnlyHint:true,openWorldHint:false},async({view})=>{
   const end=activity.start('ecoagent_ecoblend_review');
   if(control.status().mode==='human'||busy){end('blocked');return {isError:true,...result({error:'Human control active or browser busy'})}}
