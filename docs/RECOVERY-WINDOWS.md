@@ -1,0 +1,8 @@
+# ECOAGENT Recovery — Windows
+Keep the known working Windows runtime and existing D:\ECOAGENT installation unchanged while diagnosing Linux. Run scripts/recovery-windows.ps1 read-only; add -ValidateKey only to send the selected local runtime credential directly to api.openai.com/v1/models over TLS. Returns status only, not bodies/keys. A restricted runtime key may lack Models access. Check Tunnels Read + Use and logs independently.
+
+The original Windows diagnostic and watchdog remain available. This script reports watchdog state; do not register a watchdog if intentional window-close shutdown is required. A managed detached runtime does not stop merely when its terminal closes. For an intentional stop in future Windows maintenance, use the confirmed local alias (historically ecoagent), first review/disable any automatic restart using existing watch-native-tunnel.ps1 -Remove if the operator explicitly wants it removed, then tunnel-client runtimes stop ecoagent. Do not stop Windows during Linux recovery. No broad process kills, updates, key rotation, or installs.
+
+Read the actual dynamic port from the report; inspect /ui#logs on loopback only. Do not paste raw logs, tunnel IDs, or credentials. Confirm /health/mcp, control-plane, response-delivery and a real ChatGPT tool invocation. Local ready does not imply a remote response. Foreground window lifecycle on Windows remains a separate acceptance test; do not claim it verified. Linux has its own recovery branch, credentials, tunnel ID, app and runtime.
+
+References: https://github.com/openai/tunnel-client/blob/v0.0.21/docs/troubleshooting.md and https://developers.openai.com/api/docs/guides/secure-mcp-tunnels
