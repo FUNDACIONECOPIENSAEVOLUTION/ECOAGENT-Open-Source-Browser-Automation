@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {grant,revoke,operation} from './ecoblend-live-review-linux.mjs';
+test('bounded local project capture, image validation, expiry and revocation',{skip:process.platform!=='linux'},async t=>{
+ const root=await mkdtemp(join(tmpdir(),'eco-live-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const job='job-studio-test',id='review-test',p=join(root,id),views=['front','side','top','iso'];
+ const image=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII=','base64');
+ let count=0;const run=async(actual)=>{assert.equal(actual,job);count++;await mkdir(p,{recursive:true});await writeFile(join(p,'report.json'),JSON.stringify({job,revision:String(count),meshes:146,views,projection:'orthographic'}));for(const v of views)await writeFile(join(p,v+'.png'),image);return id};
+ const opts={root,run};
+ await assert.rejects(operation({action:'capture'},opts));assert.equal(count,0);
+ await assert.rejects(grant('../invalid',{root}));
+ const g=await grant(job,{root});
+ assert.equal((await operation({action:'status'},opts)).meta.job,job);
+ await assert.rejects(operation({action:'view',view:'iso'},opts));
+ assert.equal((await operation({action:'capture'},opts)).meta.remaining,2);
+ assert.deepEqual((await operation({action:'view',view:'iso'},opts)).image,image);
+ await assert.rejects(operation({action:'view',view:'../iso'},opts));
+ await writeFile(join(p,'iso.png'),Buffer.concat([image,Buffer.from([0])]));
+ await assert.rejects(operation({action:'view',view:'iso'},opts));
+ await operation({action:'capture'},opts);await operation({action:'capture'},opts);
+ await assert.rejects(operation({action:'capture'},opts));assert.equal(count,3);
+ await assert.rejects(operation({action:'view',view:'iso'},{...opts,clock:()=>g.expires}));
+ await revoke(root);await assert.rejects(operation({action:'view',view:'iso'},opts));
+});
+test('revoked during capture never becomes readable',{skip:process.platform!=='linux'},async t=>{
+ const root=await mkdtemp(join(tmpdir(),'eco-live-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ await grant('job-studio-test',{root});
+ await assert.rejects(operation({action:'capture'},{root,run:async()=>{await revoke(root);throw Error('revoked')}}));
+ await assert.rejects(operation({action:'view',view:'iso'},{root}));
+});
