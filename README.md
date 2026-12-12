@@ -1,5 +1,7 @@
 # ECOAGENT — navegador y conector nativo para ChatGPT Web
 
+**Dos instalaciones independientes:** [ECOAGENT Windows y ECOAGENT Linux — política de ramas, perfiles y conexiones](docs/OS-PROFILES.md).
+
 ## Estado comprobado (28 de noviembre de 2026)
 - Rama main, código ECOAGENT **v0.67.0**; la comprobación del conector MCP local devolvió `ok: true`, `mode: local-stdio`, `version: 0.67.0`.
 - Chrome instalado es el motor principal y Chromium el alternativo. La confirmación del conector **no confirma** la instalación de la extensión, el emparejamiento de Chrome Direct ni una postulación real.
