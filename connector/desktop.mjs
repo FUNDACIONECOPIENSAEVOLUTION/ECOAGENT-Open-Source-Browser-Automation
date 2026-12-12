@@ -44,7 +44,7 @@ let remoteQuietUntil=0;
 const remotePreviewCooldown=5000;
 const {createControl}=await import('./manual-control.mjs');
 const control=createControl();
-server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.67.0',browserEngine:browserEngineName(),alternativeBrowserEngine:'chromium',publicReadOrigins:origins,publicDomainCatalog:domainCatalog(),reviewedDomainPersistence:reviewedDomains.status(),documentPersistence:vault.status(),localWorkSites:localWorkSites.list(),chromeDirect:direct.health()}));
+server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.67.0',platform:process.platform,architecture:process.arch,profile:process.platform==='linux'?'ecoagent-linux':process.platform==='win32'?'ecoagent-windows':'ecoagent-other',browserEngine:browserEngineName(),alternativeBrowserEngine:'chromium',publicReadOrigins:origins,publicDomainCatalog:domainCatalog(),reviewedDomainPersistence:reviewedDomains.status(),documentPersistence:vault.status(),localWorkSites:localWorkSites.list(),chromeDirect:direct.health()}));
 async function readPage(url){
  const u=readURL(url);
  const output=await new Promise((resolve,reject)=>{
