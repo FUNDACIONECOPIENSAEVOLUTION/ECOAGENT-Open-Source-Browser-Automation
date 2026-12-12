@@ -269,4 +269,17 @@ server.tool('ecoagent_mission','Start, list, complete or read within a public an
  const url=readURL(args.url);const permit=missions.consume(args.mission,{origin:url.origin,operation:'public-read',anonymous:true});
  const page=await readPage(url.href);return {mission:permit.id,remaining:permit.remaining,used:permit.used,page};
 }));
+
+ // EcoBlend bridge: fixed loopback endpoint, opt-in at local startup.
+ server.tool('ecoagent_ecoblend_status','Read the locally authorized EcoBlend panel health. No mutations or arbitrary URLs.',{},{readOnlyHint:true,openWorldHint:false},async()=>exclusive('ecoagent_ecoblend_status',async()=>{
+   if(process.env.ECOAGENT_ENABLE_ECOBLEND!=='1')throw Error('EcoBlend integration disabled locally');
+   const response=await fetch('http://127.0.0.1:8787/health',{redirect:'error',signal:AbortSignal.timeout(5000)});
+   if(!response.ok)throw Error('EcoBlend health HTTP '+response.status);
+   const reader=response.body.getReader();let bytes=0;const chunks=[];
+   try{while(true){const {done,value}=await reader.read();if(done)break;bytes+=value.length;if(bytes>65536)throw Error('Health response too large');chunks.push(Buffer.from(value));}}finally{await reader.cancel().catch(()=>{});}
+   const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+   if(typeof data.version!=='string'||typeof data.receiver!=='boolean')throw Error('Unexpected EcoBlend health schema');
+   return {platform:process.platform,version:data.version,receiver:data.receiver,persistent:data.persistent===true,status:String(data.status??'').slice(0,200),lastJob:typeof data.last_job==='string'?data.last_job.slice(0,64):null};
+ }));
+
 await server.connect(new StdioServerTransport());
