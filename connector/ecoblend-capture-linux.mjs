@@ -29,7 +29,8 @@ async function writePermit(root,p){
  finally{await fd.close().catch(()=>{});await unlink(tmp).catch(()=>{})}
 }
 async function withLock(root,fn){
- const lock=await open(lockPath(root),'wx',0o600);
+ let lock;
+ try{lock=await open(lockPath(root),'wx',0o600)}catch(e){if(e.code==='EEXIST')throw Error('Capture operation active or interrupted; no permission changed');throw e}
  try{return await fn()}finally{await lock.close();await unlink(lockPath(root)).catch(()=>{})}
 }
 export async function grantProject(job,{root=base(),now=Date.now()}={}){
@@ -43,9 +44,12 @@ export async function grantProject(job,{root=base(),now=Date.now()}={}){
  });
 }
 export async function revokeProject(root=base()){
- // Revocation during a running capture removes its permit and any shared review immediately.
- await unlink(permitPath(root)).catch(e=>{if(e.code!=='ENOENT')throw e});
- await revoke(root);
+ // Serialize grant, capture and revoke. Never silently claim revocation while a capture is in progress.
+ await mkdir(root,{recursive:true,mode:0o700});
+ return withLock(root,async()=>{
+  await unlink(permitPath(root)).catch(e=>{if(e.code!=='ENOENT')throw e});
+  await revoke(root);
+ });
 }
 export async function captureStatus({root=base(),now=Date.now()}={}){
  try{const p=await readPermit(root,now);return {authorized:true,job:p.job,expires:p.expires,remaining:p.remaining}}
