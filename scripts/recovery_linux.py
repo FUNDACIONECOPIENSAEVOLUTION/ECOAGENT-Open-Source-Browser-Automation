@@ -139,9 +139,9 @@ def connect():
     # 403 on Models can be valid for a restricted Tunnels-only runtime key.
     env={k:v for k,v in os.environ.items() if not k.startswith(("CONTROL_PLANE_","MCP_","TUNNEL_CLIENT_","HARPOON_","ADMIN_UI_","HEALTH_","OPENAI_"))}
     env["CONTROL_PLANE_API_KEY"]=key
-    rc,out=command([TUNNEL,"admin","tunnels","get",tid],timeout=25,env=env)
-    print("Metadatos del túnel:",{"ok":rc==0,"markers":markers(out)},flush=True)
-    if rc!=0:raise SystemExit("No se verificó autorización del túnel Linux. No se inicia.")
+    # A restricted runtime key is not an admin key. Do not invoke tunnel CRUD.
+    # The operator selects the distinct tunnel in Platform; doctor and live polling
+    # validate runtime access. Never request elevated privileges for this step.
     cmd=shlex.join(["/bin/bash",str(ROOT/"scripts/start-mcp-linux.sh")])
     with tempfile.TemporaryDirectory(prefix="ecoagent-linux-recovery-") as tmp:
         url=pathlib.Path(tmp)/"health.url"
