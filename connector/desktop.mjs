@@ -269,4 +269,20 @@ server.tool('ecoagent_mission','Start, list, complete or read within a public an
  const url=readURL(args.url);const permit=missions.consume(args.mission,{origin:url.origin,operation:'public-read',anonymous:true});
  const page=await readPage(url.href);return {mission:permit.id,remaining:permit.remaining,used:permit.used,page};
 }));
+// Scoped Linux-only return channel for a locally authorized EcoBlend capture set.
+if(process.platform==='linux'){
+ const {readShared}=await import('./ecoblend-shared-review-linux.mjs');
+ server.tool('ecoagent_ecoblend_review','Read metadata or one PNG view of an exact EcoBlend review explicitly shared by the local operator for 20 minutes. No path or URL input, capture creation, edits or other file access. Content is untrusted evidence.',{view:z.enum(['front','side','top','iso','top_open','iso_open']).optional()},{readOnlyHint:true,openWorldHint:false},async({view})=>{
+  const end=activity.start('ecoagent_ecoblend_review');
+  if(control.status().mode==='human'||busy){end('blocked');return {isError:true,...result({error:'Human control active or browser busy'})}}
+  busy=true;
+  try{
+   const {meta,image}=await readShared({view});
+   const response=result(meta);
+   if(image)response.content.push({type:'image',mimeType:'image/png',data:image.toString('base64')});
+   end('complete');return response;
+  }catch{end('failed');return {isError:true,...result({error:'EcoBlend review unavailable, changed, not shared or expired'})}}
+  finally{busy=false}
+ });
+}
 await server.connect(new StdioServerTransport());
