@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference='Stop'
 if(!$ConfirmIdle){throw 'Confirm idle maintenance using -ConfirmIdle'}
 $root='D:\ECOAGENT'
-$roots=@($root,'F:\ECOAGENT')
+$roots=@($root)
 $repo='FUNDACIONECOPIENSAEVOLUTION/ECOAGENT-Open-Source-Browser-Automation'
 $api="https://api.github.com/repos/$repo"
 $headers=@{'User-Agent'='ECOAGENT-maintenance'}
