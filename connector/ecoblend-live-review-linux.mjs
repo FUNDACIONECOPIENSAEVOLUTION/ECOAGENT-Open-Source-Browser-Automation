@@ -37,20 +37,31 @@ async function verifyResult(root,g,id){
  for(const v of r.views)images[v]=digest(await png(p,v));
  return {id,report:r,reportHash:digest(raw),images};
 }
+const CAPTURE_FAILURES=['capture_timeout','viewer_conflict','viewer_start_failed','viewer_unavailable','browser_unavailable','model_unavailable','webgl_or_model_error','capture_failed'];
+export function classifyCapture(output){
+ if(/8788 ocupado por un servicio sin identificar/.test(output))return 'viewer_conflict';
+ if(/visor terminó|Tiempo de inicio agotado/.test(output))return 'viewer_start_failed';
+ if(/Local 8788/.test(output))return 'viewer_unavailable';
+ if(/Falta Chromium|No se encontró Node|Revisar Playwright/.test(output))return 'browser_unavailable';
+ if(/Sin GLB disponible|proyecto solicitado no disponible/.test(output))return 'model_unavailable';
+ if(/Revisar Three.js|Revisar carga GLB|Revisar fijar modelo/.test(output))return 'webgl_or_model_error';
+ return 'capture_failed';
+}
 async function runCapture(job,root){
- const script=join(homedir(),'EcoBlendStudio/creador-3d-online/direct/ecoagent_views_linux.mjs');
+ const script=join(homedir(),'EcoBlendStudio/creador-3d-online/direct/review_linux.py');
  const st=await lstat(script);
  if(!st.isFile()||st.isSymbolicLink())throw Error('Missing trusted capture script');
  const env=Object.fromEntries(['HOME','PATH','DISPLAY','WAYLAND_DISPLAY','XDG_RUNTIME_DIR','XDG_CACHE_HOME','PLAYWRIGHT_BROWSERS_PATH'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
  env.ECOBLEND_REVIEW_JOB=job;
  const output=await new Promise((ok,fail)=>{
-  const child=spawn(process.execPath,[script],{cwd:join(homedir(),'EcoBlendStudio/creador-3d-online'),env,detached:true,stdio:['ignore','pipe','ignore']});
-  let out='',bad=false;
+  const child=spawn('/usr/bin/python3',[script],{cwd:join(homedir(),'EcoBlendStudio/creador-3d-online'),env,detached:true,stdio:['ignore','pipe','pipe']});
+  let out='',err='',bad=false,timedOut=false;
   function stop(){bad=true;try{process.kill(-child.pid,'SIGKILL')}catch{}}
-  const timer=setTimeout(stop,90000);
+  const timer=setTimeout(()=>{timedOut=true;stop()},180000);
   child.stdout.on('data',b=>{out+=b.toString();if(out.length>32768)stop()});
+  child.stderr.on('data',b=>{err+=b.toString();if(err.length>16384)stop()});
   child.once('error',e=>{clearTimeout(timer);fail(e)});
-  child.once('close',code=>{clearTimeout(timer);if(bad||code!==0)fail(Error('Local viewer capture failed'));else ok(out)});
+  child.once('close',code=>{clearTimeout(timer);if(bad||code!==0){const summary=timedOut?'capture_timeout':classifyCapture(out+'\n'+err);fail(Error(summary))}else ok(out)});
  });
  const line=output.split(/\r?\n/).find(l=>l.startsWith('Capturas locales: '));
  const prefix='Capturas locales: '+job+' ';
@@ -63,7 +74,7 @@ async function runCapture(job,root){
 }
 export async function operation({action,view},{root=rootDefault(),clock=Date.now,run=runCapture}={}){
  const g=await grantState(root,clock());
- if(action==='status')return {meta:{job:g.job,expires:g.end,maxCaptures:3}};
+ if(action==='status'){let s;try{s=await json(root,'state')}catch(e){if(e.code!=='ENOENT')throw e}return {meta:{job:g.job,expires:g.end,maxCaptures:3,remaining:s?.grant===g.id?Math.max(0,3-s.used):3,lastFailure:s?.grant===g.id?s.failure??null:null}}}
  if(action==='capture'){
   // Exclusive lock across connector instances; permission checked again after the capture.
   const lock=await open(join(root,'.ecoagent-live.lock'),'wx',0o600);
@@ -74,7 +85,7 @@ export async function operation({action,view},{root=rootDefault(),clock=Date.now
    const used=s?.grant===g.id?s.used:0;
    if(!Number.isInteger(used)||used<0||used>=3)throw Error('Capture limit reached');
    await write(root,'state',{grant:g.id,used:used+1});
-   const started=clock(),id=await run(g.job,root);
+   const started=clock();let id;try{id=await run(g.job,root)}catch(e){if((await grantState(root,clock())).id===g.id)await write(root,'state',{grant:g.id,used:used+1,failure:CAPTURE_FAILURES.includes(e.message)?e.message:'capture_failed'});throw e}
    const p=await folder(root,id),st=await lstat(join(p,'report.json'));
    if(st.mtimeMs<started-1000)throw Error('Stale capture');
    const evidence=await verifyResult(root,g,id);
