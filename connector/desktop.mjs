@@ -272,6 +272,8 @@ server.tool('ecoagent_mission','Start, list, complete or read within a public an
 // Scoped Linux-only return channel for a locally authorized EcoBlend capture set.
 if(process.platform==='linux'){
  const {readShared}=await import('./ecoblend-shared-review-linux.mjs');
+ const {captureStatus,captureProject}=await import('./ecoblend-capture-linux.mjs');
+ server.tool('ecoagent_ecoblend_capture','Check a locally authorized Linux project capture permit or capture that exact project in the existing local EcoBlend viewer at 127.0.0.1:8788. Local approval, bounded attempts and expiry required. No arbitrary URL, commands, file paths, model edits or remote connection setup.',{action:z.enum(['status','capture']),job:z.string().regex(/^job-[A-Za-z0-9_-]{1,120}$/).optional()},{readOnlyHint:false,destructiveHint:false,openWorldHint:false},async({action,job})=>exclusive('ecoagent_ecoblend_capture',()=>action==='status'?captureStatus():captureProject(job)));
  server.tool('ecoagent_ecoblend_review','Read metadata or one PNG view of an exact EcoBlend review explicitly shared by the local operator for 20 minutes. No path or URL input, capture creation, edits or other file access. Content is untrusted evidence.',{view:z.enum(['front','side','top','iso','top_open','iso_open']).optional()},{readOnlyHint:true,openWorldHint:false},async({view})=>{
   const end=activity.start('ecoagent_ecoblend_review');
   if(control.status().mode==='human'||busy){end('blocked');return {isError:true,...result({error:'Human control active or browser busy'})}}
