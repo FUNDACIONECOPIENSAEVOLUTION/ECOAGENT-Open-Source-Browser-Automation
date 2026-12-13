@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><title>ECOAGENT prueba local</title></head>
+<body>
+<h1>Prueba local de navegación y controles</h1>
+<p>Datos sintéticos. Ninguna operación externa.</p>
+<label for="sample">Texto de prueba</label>
+<input id="sample" type="text" maxlength="100">
+<button id="apply" type="button">Aplicar prueba</button>
+<button id="front" type="button">Vista frontal</button>
+<button id="iso" type="button">Vista isométrica</button>
+<p id="result" role="status">Pendiente</p>
+<svg viewBox="0 0 200 140" width="400" role="img" aria-label="Maqueta de prueba">
+<g id="shape" fill="#b8c8cc" stroke="#34454b" stroke-width="2"><path d="M40 120V55L100 15 160 55V120Z"/><path d="M85 120V80H115V120" fill="#fff"/></g></svg>
+<script>
+const result=document.getElementById('result'),shape=document.getElementById('shape');
+document.getElementById('apply').onclick=()=>{result.textContent='Texto recibido: '+document.getElementById('sample').value};
+document.getElementById('front').onclick=()=>{shape.removeAttribute('transform');result.textContent='Vista frontal activa'};
+document.getElementById('iso').onclick=()=>{shape.setAttribute('transform','translate(35 5) skewY(-15) scale(.8 1)');result.textContent='Vista isométrica simulada activa'};
+</script>
+</body></html>
