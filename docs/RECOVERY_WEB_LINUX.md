@@ -1,0 +1,11 @@
+# Recuperación supervisada del perfil Linux
+
+El perfil Linux anuncia en `ecoagent_local_health` un identificador aleatorio persistente por instalación. Debe coincidir con el del panel local Integral. No es una contraseña ni implica que el usuario haya autorizado acciones. Una copia de todo el perfil también duplicaría el identificador. El servicio conserva los permisos y la intervención humana.
+
+La prueba local `node connector/smoke-mcp-linux.mjs` comprueba el cliente de escritorio por stdio y devuelve `remoteVerified=false`. Solo una llamada de ChatGPT Web al perfil esperado prueba el otro extremo. `python3 scripts/recovery_linux.py` diagnostica sin divulgar el registro. La consulta de credencial es opcional. Un 403 del catálogo de modelos por sí solo no permite inferir el permiso de transporte.
+
+El operador puede iniciar una sesión en primer plano con `python3 scripts/recovery_linux.py --connect` si ya tiene un transporte de Linux autorizado. El supervisor mantiene un bloqueo local. Cada intento verifica el proceso y ejecuta el diagnóstico del transporte. Tras una salida con error, solo reinicia su propio cliente ante una terminación de sesión, fallo transitorio o limitación temporal reconocidos. Máximo dos reintentos, espera creciente y respeto de Retry-After. Un valor desconocido o superior a 120 segundos queda para revisión. Credenciales rechazadas por el transporte, cuota, operación interrumpida o causa desconocida detienen el ciclo. El supervisor no reinicia una conexión de ChatGPT que sigue abierta en el servidor ni repite acciones.
+
+Para recuperar imágenes, consultar primero `ecoagent_ecoblend_live_review` con `action=status`. Si hay `available`, comparar instalación, proyecto y revisión, pedir `action=view` con una vista incluida y verificar SHA-256 del PNG y el ID de captura. Si falta evidencia, pedir una sola captura con el permiso local vigente. Se mantienen los tres intentos en veinte minutos. Al desconectarse tras una captura, volver a consultar antes de repetirla. El permiso caducado o revocado impide el acceso. El visor solo inspecciona el proyecto local aprobado. No se transfieren modelos ni se controlan motores CAD por este canal.
+
+Validación en laboratorio con Node 24 y Python 3.12. La comprobación del ASUS, los límites del servicio externo y el retorno visual a ChatGPT Web quedan pendientes.

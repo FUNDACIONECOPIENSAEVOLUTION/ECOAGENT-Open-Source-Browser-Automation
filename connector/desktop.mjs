@@ -36,6 +36,9 @@ const directDevices=process.platform==='win32'?createDirectDevices({store:create
 const directSessions=directDevices?createDirectSessions({devices:directDevices}):null;
 const directEnrollment=directDevices?createDirectEnrollment({devices:directDevices}):null;
 const pairing=directDevices?{issue:origin=>directEnrollment.issue(origin),cancel:()=>directEnrollment.cancel(),enroll:(origin,code)=>directEnrollment.consume(origin,code),renew:input=>directSessions.renew(input),authenticate:(token,origin)=>directSessions.authenticate({token,origin}),list:()=>directDevices.list(),revoke:id=>{const revoked=directDevices.revoke(id);directSessions.invalidate(id);return {revoked}}}:null;
+const linuxID=process.platform==='linux'
+ ? await (await import('./ecoblend-profile-linux.mjs')).installation().catch(()=>null)
+ : undefined;
 const server=new McpServer({name:'ecoagent-local',version:'0.67.0'});
 const result=x=>({content:[{type:'text',text:JSON.stringify(x)}]});
 let busy=false;
@@ -44,7 +47,7 @@ let remoteQuietUntil=0;
 const remotePreviewCooldown=5000;
 const {createControl}=await import('./manual-control.mjs');
 const control=createControl();
-server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.67.0',platform:process.platform,architecture:process.arch,profile:process.platform==='linux'?'ecoagent-linux':process.platform==='win32'?'ecoagent-windows':'ecoagent-other',browserEngine:browserEngineName(),alternativeBrowserEngine:'chromium',publicReadOrigins:origins,publicDomainCatalog:domainCatalog(),reviewedDomainPersistence:reviewedDomains.status(),documentPersistence:vault.status(),localWorkSites:localWorkSites.list(),chromeDirect:direct.health()}));
+server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',...(process.platform==='linux'?{installation:linuxID,remoteVerified:false}:{}),version:'0.67.0',platform:process.platform,architecture:process.arch,profile:process.platform==='linux'?'ecoagent-linux':process.platform==='win32'?'ecoagent-windows':'ecoagent-other',browserEngine:browserEngineName(),alternativeBrowserEngine:'chromium',publicReadOrigins:origins,publicDomainCatalog:domainCatalog(),reviewedDomainPersistence:reviewedDomains.status(),documentPersistence:vault.status(),localWorkSites:localWorkSites.list(),chromeDirect:direct.health()}));
 async function readPage(url){
  const u=readURL(url);
  const output=await new Promise((resolve,reject)=>{
@@ -279,7 +282,7 @@ if(process.platform==='linux'){
   busy=true;
   try{
    const {meta,image}=await liveReview(args);
-   const response=result(meta);
+   const response=result({...meta,installation:linuxID});
    if(image)response.content.push({type:'image',mimeType:'image/png',data:image.toString('base64')});
    end('complete');return response;
   }catch{end('failed');return {isError:true,...result({error:'Local project review not available, not authorized, expired or failed'})}}

@@ -3,6 +3,7 @@
 No installs, credential writes, process-wide kills or Windows operations.
 """
 import argparse, getpass, http.client, json, os, pathlib, re, shlex, shutil, signal, subprocess, sys, tempfile, time, urllib.request, urllib.error
+from runtime_policy_linux import classify, retry_delay
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 TUNNEL=ROOT/"tools/tunnel-client/tunnel-client"
 NODE=pathlib.Path.home()/".local/ecoagent-node/bin/node"
@@ -22,7 +23,7 @@ def markers(body):
     return {x:bool(re.search(p,body,re.I)) for x,p in {
         "invalid_api_key":r"\binvalid_api_key\b","http_401":r"\b401\b",
         "http_403":r"\b403\b","http_429":r"\b429\b",
-        "network_error":r"\bnetwork_error\b|DNS resolution failed"}.items()}
+        "session_terminated":r"session (terminated|expired)","network_error":r"\bnetwork_error\b|DNS resolution failed"}.items()}
 def tunnel_pids():
     found=[]
     for p in pathlib.Path("/proc").iterdir():
@@ -82,7 +83,7 @@ def mcp_local():
     try:
         obj=json.loads(out.strip())
         if rc==0 and obj.get("ok") is True and obj.get("profile")=="ecoagent-linux" and obj.get("platform")=="linux":
-            return {k:obj[k] for k in ("ok","profile","platform","architecture","version","browserEngine","tools","remoteVerified")}
+            return {k:obj[k] for k in ("ok","installation","profile","platform","architecture","version","browserEngine","tools","remoteVerified")}
     except (ValueError,KeyError):pass
     return {"ok":False,"remoteVerified":False}
 def recovery_log_markers():
@@ -101,7 +102,8 @@ def recovery_log_markers():
         fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
         with os.fdopen(fd,"rb") as f:
             f.seek(max(0,os.fstat(f.fileno()).st_size-262144))
-            return markers(f.read(262144).decode("utf-8","replace"))
+            body=f.read(262144).decode("utf-8","replace")
+            return {**markers(body),"diagnosis":classify(body)}
     except OSError:return {}
 def diagnose(validate=False):
     rc,branch=command(["git","branch","--show-current"])
@@ -125,6 +127,15 @@ def diagnose(validate=False):
         data["models_http"]=models_status(key)
     print(json.dumps(data,indent=2),flush=True)
 def connect():
+    import fcntl
+    base=pathlib.Path.home()/".local/state/ecoagent-recovery"
+    base.mkdir(parents=True,exist_ok=True,mode=0o700)
+    with os.fdopen(os.open(base/"runtime.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),"r+") as handle:
+        try:fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise SystemExit("Recuperación en curso")
+        return approved_connect()
+
+def approved_connect():
     if tunnel_pids() or command(['ss','-ltnp'])[0]!=0:raise SystemExit("Existe un túnel local o no se pueden verificar procesos/puertos; no se inicia otro.")
     if not TUNNEL.is_file() or not NODE.is_file():raise SystemExit("Faltan rutas existentes; no se reinstala.")
     if not mcp_local().get("ok"):raise SystemExit("MCP local no verificado.")
@@ -136,6 +147,7 @@ def connect():
     status=models_status(key)
     print("API /v1/models:",status,flush=True)
     if status==401:raise SystemExit("Credencial inválida. No se inicia.")
+    if status==429:raise SystemExit("HTTP 429 en la prueba de acceso. Espere antes de solicitar otro runtime.")
     # 403 on Models can be valid for a restricted Tunnels-only runtime key.
     env={k:v for k,v in os.environ.items() if not k.startswith(("CONTROL_PLANE_","MCP_","TUNNEL_CLIENT_","HARPOON_","ADMIN_UI_","HEALTH_","OPENAI_"))}
     env["CONTROL_PLANE_API_KEY"]=key
@@ -143,13 +155,26 @@ def connect():
     # The operator selects the distinct tunnel in Platform; doctor and live polling
     # validate runtime access. Never request elevated privileges for this step.
     cmd=shlex.join(["/bin/bash",str(ROOT/"scripts/start-mcp-linux.sh")])
+    return supervise(tid,cmd,env)
+
+def supervise(tid,cmd,env):
+    for attempt in range(3):
+        if tunnel_pids():raise SystemExit("Ya existe otro runtime")
+        rc,diagnosis=run_once(tid,cmd,env)
+        delay=retry_delay(diagnosis,attempt) if rc else None
+        print("Estado local",diagnosis["reason"],"espera",delay,flush=True)
+        if delay is None:return rc
+        try:time.sleep(delay)
+        except KeyboardInterrupt:return 0
+
+def run_once(tid,cmd,env):
     with tempfile.TemporaryDirectory(prefix="ecoagent-linux-recovery-") as tmp:
         url=pathlib.Path(tmp)/"health.url"
         args=[TUNNEL,"run","--admin-ui.enabled","--control-plane.tunnel-id",tid,"--mcp.command",cmd,"--health.listen-addr","127.0.0.1:0","--health.url-file",str(url)]
         # Check the exact local target and credential presence before starting.
         rc,preflight=command([TUNNEL,"doctor",*args[2:]],timeout=45,env=env)
         print("Doctor:",{"ok":rc==0,"markers":markers(preflight)},flush=True)
-        if rc!=0:raise SystemExit("Doctor no aprobado. Consulte la documentación del binario instalado.")
+        if rc!=0:return rc,classify(preflight)
         if tunnel_pids():raise SystemExit("Otro runtime inició durante la comprobación; se cancela.")
         url.unlink(missing_ok=True)
         # Existing profile is not overwritten. No key is included in process arguments.
@@ -160,7 +185,7 @@ def connect():
         child=None
         def stop(*_):raise KeyboardInterrupt
         for sig in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP):signal.signal(sig,stop)
-        with os.fdopen(fd,"wb") as log:
+        with os.fdopen(fd,"w+b") as log:
             try:
                 child=subprocess.Popen(args,cwd=ROOT,env=env,stdout=log,stderr=log,start_new_session=True)
                 print("Runtime Linux iniciado. Diagnóstico en otra terminal; cierre aquí para detener solamente este runtime.",flush=True)
@@ -177,8 +202,10 @@ def connect():
                             break
                     except OSError:pass
                     time.sleep(.2)
-                return child.wait()
-            except KeyboardInterrupt:return 0
+                rc=child.wait()
+                log.seek(max(0,os.fstat(log.fileno()).st_size-65536))
+                return rc,classify(log.read(65536).decode("utf-8","replace"))
+            except KeyboardInterrupt:return 0,dict(reason="stopped",wait=None)
             finally:
                 if child is not None:
                     try:os.killpg(child.pid,signal.SIGTERM)

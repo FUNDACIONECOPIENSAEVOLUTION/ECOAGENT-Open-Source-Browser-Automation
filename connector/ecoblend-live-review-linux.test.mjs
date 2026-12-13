@@ -16,10 +16,16 @@ test('bounded local project capture, image validation, expiry and revocation',{s
  assert.equal((await operation({action:'status'},opts)).meta.job,job);
  await assert.rejects(operation({action:'view',view:'iso'},opts));
  assert.equal((await operation({action:'capture'},opts)).meta.remaining,2);
- assert.deepEqual((await operation({action:'view',view:'iso'},opts)).image,image);
+ const receipt=(await operation({action:'status'},opts)).meta;
+ assert.deepEqual(receipt.available,{id,revision:'1',views});
+ const recovered=await operation({action:'view',view:'iso'},opts);
+ assert.deepEqual(recovered.image,image);
+ assert.match(recovered.meta.sha256,/^[a-f0-9]{64}$/);
+ assert.equal(count,1);
  await assert.rejects(operation({action:'view',view:'../iso'},opts));
  await writeFile(join(p,'iso.png'),Buffer.concat([image,Buffer.from([0])]));
  await assert.rejects(operation({action:'view',view:'iso'},opts));
+ await assert.rejects(operation({action:'status'},opts));
  await operation({action:'capture'},opts);await operation({action:'capture'},opts);
  await assert.rejects(operation({action:'capture'},opts));assert.equal(count,3);
  await assert.rejects(operation({action:'view',view:'iso'},{...opts,clock:()=>g.expires}));

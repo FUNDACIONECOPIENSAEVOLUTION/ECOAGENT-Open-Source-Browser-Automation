@@ -74,7 +74,19 @@ async function runCapture(job,root){
 }
 export async function operation({action,view},{root=rootDefault(),clock=Date.now,run=runCapture}={}){
  const g=await grantState(root,clock());
- if(action==='status'){let s;try{s=await json(root,'state')}catch(e){if(e.code!=='ENOENT')throw e}return {meta:{job:g.job,expires:g.end,maxCaptures:3,remaining:s?.grant===g.id?Math.max(0,3-s.used):3,lastFailure:s?.grant===g.id?s.failure??null:null}}}
+ if(action==='status'){
+  let s;
+  try{s=await json(root,'state')}catch(e){if(e.code!=='ENOENT')throw e}
+  const last=s?.grant===g.id?s.evidence:null;
+  let available=null;
+  if(last){
+   // Re-verify the grant, manifest and all image hashes before advertising recovery.
+   const now=await verifyResult(root,g,last.id);
+   if(now.reportHash!==last.reportHash||now.report.views.some(v=>now.images[v]!==last.images[v]))throw Error('Review changed');
+   available={id:last.id,revision:now.report.revision,views:now.report.views};
+  }
+  if((await grantState(root,clock())).id!==g.id)throw Error('Grant changed');
+  return {meta:{job:g.job,available,expires:g.end,maxCaptures:3,remaining:s?.grant===g.id?Math.max(0,3-s.used):3,lastFailure:s?.grant===g.id?s.failure??null:null}}}
  if(action==='capture'){
   // Exclusive lock across connector instances; permission checked again after the capture.
   const lock=await open(join(root,'.ecoagent-live.lock'),'wx',0o600);
@@ -101,7 +113,7 @@ export async function operation({action,view},{root=rootDefault(),clock=Date.now
  if(r.job!==g.job||digest(raw)!==e.reportHash||!r.views.includes(view))throw Error('Review changed');
  const image=await png(p,view);
  if(digest(image)!==e.images[view]||(await grantState(root,clock())).id!==g.id)throw Error('Review or permission changed');
- return {meta:{...r,id:e.id,view,expires:g.end},image};
+ return {meta:{...r,id:e.id,view,sha256:digest(image),expires:g.end},image};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  try{

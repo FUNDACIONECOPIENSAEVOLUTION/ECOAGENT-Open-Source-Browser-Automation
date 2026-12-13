@@ -17,6 +17,6 @@ try{
  const result=await client.callTool({name:'ecoagent_local_health',arguments:{}},undefined,{timeout:10000});
  const item=result.content?.find(x=>x.type==='text');
  const h=JSON.parse(item?.text||'{}');
- if(result.isError||!h.ok||h.platform!=='linux'||h.profile!=='ecoagent-linux'||h.browserEngine!=='chromium')throw Error('Linux MCP identity not verified');
- console.log(JSON.stringify({ok:true,profile:h.profile,platform:h.platform,architecture:h.architecture,version:h.version,browserEngine:h.browserEngine,tools:tools.tools.length,remoteVerified:false},null,2));
+ if(!/^linux-[0-9a-f]{32}$/.test(h.installation)||result.isError||!h.ok||h.platform!=='linux'||h.profile!=='ecoagent-linux'||h.browserEngine!=='chromium')throw Error('Linux MCP identity not verified');
+ console.log(JSON.stringify({ok:true,installation:h.installation,profile:h.profile,platform:h.platform,architecture:h.architecture,version:h.version,browserEngine:h.browserEngine,tools:tools.tools.length,remoteVerified:false},null,2));
 }finally{await client.close()}
