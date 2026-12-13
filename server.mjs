@@ -6,6 +6,7 @@ import {homedir} from 'node:os';
 import {profilePath, safeUrl, sensitiveField} from './privacy.mjs';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
+import {reuseTab} from './browser-reuse.mjs';
 import {validateBatch} from './protocol.mjs';
 import {validateControl} from './manual-control.mjs';
 const root=dirname(fileURLToPath(import.meta.url));
@@ -54,7 +55,15 @@ async function action(a){
  if(a.op==='profile_switch'){if(context)await context.close();activeProfile=a.profile;browserChannel=a.channel;manual=true;await boot();return {profile:activeProfile,channel:browserChannel,manual};}
  if(a.op==='manual'){human=false;manual=a.enabled;refs.clear();if(manual)await page.bringToFront();return {manual};}
  if(manual)throw Error('Modo privado activo: termine el inicio de sesión localmente y reactive la automatización');
- if(a.op==='open'){await page.goto(allowed(a.url),{waitUntil:'domcontentloaded',timeout:30000});refs.clear();return {url:safeUrl(page.url())}}
+ if(a.op==='open'){
+  const target=allowed(a.url);
+  refs.clear();
+  // Same authorization boundary as existing authenticated REST open.
+  const existing=await reuseTab(context,target,{authorize:url=>url===target});
+  if(existing){page=existing;return {url:safeUrl(page.url()),reused:true}}
+  await page.goto(target,{waitUntil:'domcontentloaded',timeout:30000});
+  return {url:safeUrl(page.url()),reused:false}
+ }
  if(a.op==='inspect')return inspect();
  if(a.op==='tabs')return context.pages().map((p,i)=>({index:i,url:safeUrl(p.url())}));
  if(a.op==='tab'){const p=context.pages()[a.index];if(!p)throw Error('Pestaña inexistente');page=p;refs.clear();return {url:safeUrl(p.url())}}
