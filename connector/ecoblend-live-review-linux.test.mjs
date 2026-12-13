@@ -51,3 +51,22 @@ test('failed capture exposes sanitized status and consumes one attempt',{skip:pr
  const s=await operation({action:'status'},{root});
  assert.equal(s.meta.lastFailure,'viewer_unavailable');assert.equal(s.meta.remaining,2);
 });
+
+test('a local revision pin blocks a different revision',{skip:process.platform!=='linux'},async t=>{
+ const root=await mkdtemp(join(tmpdir(),'eco-pin-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ const job='job-demo';
+ await assert.rejects(grant(job,{root,revision:'../file'}));
+ await grant(job,{root,revision:'1797000000000000000'});
+ const result=await operation({action:'status'},{root});
+ assert.equal(result.meta.expectedRevision,'1797000000000000000');
+ const dir=join(root,'review-pin');
+ const run=async()=>{
+  await mkdir(dir);
+  await writeFile(join(dir,'report.json'),JSON.stringify({job,revision:'2',meshes:12,views:['front','side','top','iso'],projection:'orthographic'}));
+  return 'review-pin';
+ };
+ await assert.rejects(operation({action:'capture'},{root,run}),/revision/);
+ await assert.rejects(operation({action:'view',view:'iso'},{root}));
+ assert.equal((await operation({action:'status'},{root})).meta.remaining,2);
+});

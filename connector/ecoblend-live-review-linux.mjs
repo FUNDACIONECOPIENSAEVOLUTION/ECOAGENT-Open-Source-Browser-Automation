@@ -19,20 +19,21 @@ async function write(root,name,data){
 const json=async(root,name)=>JSON.parse(await safeRead(path(root,name),16384));
 async function grantState(root,now){
  const g=await json(root,'grant');
- if(typeof g.job!=='string'||!JOB.test(g.job)||typeof g.id!=='string'||!Number.isSafeInteger(g.start)||g.end!==g.start+TTL||now<g.start||now>=g.end)throw Error('Local project permission expired or invalid');
+ if(typeof g.job!=='string'||!JOB.test(g.job)||typeof g.id!=='string'||!/^[a-f0-9-]{36}$/.test(g.id)||!Number.isSafeInteger(g.start)||g.end!==g.start+TTL||now<g.start||now>=g.end)throw Error('Local project permission expired or invalid');
  return g;
 }
-export async function grant(job,{root=rootDefault(),now=Date.now()}={}){
+export async function grant(job,{root=rootDefault(),now=Date.now(),revision}={}){
+ if(revision!==undefined&&(typeof revision!=='string'||!/^\d{1,30}$/.test(revision)))throw Error('Invalid revision');
  if(typeof job!=='string'||!JOB.test(job))throw Error('Invalid project ID');
  await mkdir(root,{recursive:true,mode:0o700});
- const g={id:randomUUID(),job,start:now,end:now+TTL};
+ const g={id:randomUUID(),job,revision,start:now,end:now+TTL};
  await write(root,'grant',g);
- return {job,expires:g.end,maxCaptures:3};
+ return {job,revision,expires:g.end,maxCaptures:3};
 }
 export async function revoke(root=rootDefault()){await unlink(path(root,'grant')).catch(e=>{if(e.code!=='ENOENT')throw e});}
 async function verifyResult(root,g,id){
  const p=await folder(root,id),raw=await safeRead(join(p,'report.json'),16384),r=parseReport(raw);
- if(r.job!==g.job)throw Error('Unexpected project');
+ if(r.job!==g.job||(g.revision!==undefined&&r.revision!==g.revision))throw Error('Unexpected project or revision');
  const images={};
  for(const v of r.views)images[v]=digest(await png(p,v));
  return {id,report:r,reportHash:digest(raw),images};
@@ -86,7 +87,7 @@ export async function operation({action,view},{root=rootDefault(),clock=Date.now
    available={id:last.id,revision:now.report.revision,views:now.report.views};
   }
   if((await grantState(root,clock())).id!==g.id)throw Error('Grant changed');
-  return {meta:{job:g.job,available,expires:g.end,maxCaptures:3,remaining:s?.grant===g.id?Math.max(0,3-s.used):3,lastFailure:s?.grant===g.id?s.failure??null:null}}}
+  return {meta:{job:g.job,expectedRevision:g.revision??null,available,expires:g.end,maxCaptures:3,remaining:s?.grant===g.id?Math.max(0,3-s.used):3,lastFailure:s?.grant===g.id?s.failure??null:null}}}
  if(action==='capture'){
   // Exclusive lock across connector instances; permission checked again after the capture.
   const lock=await open(join(root,'.ecoagent-live.lock'),'wx',0o600);
@@ -110,7 +111,7 @@ export async function operation({action,view},{root=rootDefault(),clock=Date.now
  const s=await json(root,'state');
  if(s.grant!==g.id||!s.evidence)throw Error('No approved capture');
  const e=s.evidence,p=await folder(root,e.id),raw=await safeRead(join(p,'report.json'),16384),r=parseReport(raw);
- if(r.job!==g.job||digest(raw)!==e.reportHash||!r.views.includes(view))throw Error('Review changed');
+ if(r.job!==g.job||(g.revision!==undefined&&r.revision!==g.revision)||digest(raw)!==e.reportHash||!r.views.includes(view))throw Error('Review changed');
  const image=await png(p,view);
  if(digest(image)!==e.images[view]||(await grantState(root,clock())).id!==g.id)throw Error('Review or permission changed');
  return {meta:{...r,id:e.id,view,sha256:digest(image),expires:g.end},image};
@@ -118,10 +119,10 @@ export async function operation({action,view},{root=rootDefault(),clock=Date.now
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  try{
   if(process.platform!=='linux')throw Error('Linux only');
-  const [cmd,job,...rest]=process.argv.slice(2);
+  const [cmd,job,revision,...rest]=process.argv.slice(2);
   if(rest.length)throw Error('Unexpected arguments');
-  if(cmd==='grant'&&job)console.log(JSON.stringify(await grant(job)));
+  if(cmd==='grant'&&job)console.log(JSON.stringify(await grant(job,{revision})));
   else if(cmd==='revoke'&&!job){await revoke();console.log('Local permission revoked')}
-  else throw Error('Usage: node connector/ecoblend-live-review-linux.mjs grant job-ID | revoke');
+  else throw Error('Usage: node connector/ecoblend-live-review-linux.mjs grant job-ID [revision] | revoke');
  }catch(e){console.error(e.message);process.exitCode=1}
 }
