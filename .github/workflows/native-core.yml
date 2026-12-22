@@ -30,7 +30,7 @@ jobs:
             export ECOAGENT_NATIVE_CORE="$(cygpath -w "$ECOAGENT_NATIVE_CORE.exe")"
           fi
           set -o pipefail
-          node --test connector/native-score.test.mjs connector/instant-reader.test.mjs | tee native-parity.tap
+          node --test connector/native-score.test.mjs connector/instant-reader.test.mjs connector/native-core/stream-benchmark.test.mjs | tee native-parity.tap
       - name: Preserve synthetic benchmark evidence
         if: always()
         uses: actions/upload-artifact@v4
