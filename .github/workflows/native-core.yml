@@ -29,4 +29,13 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             export ECOAGENT_NATIVE_CORE="$(cygpath -w "$ECOAGENT_NATIVE_CORE.exe")"
           fi
-          node --test connector/native-score.test.mjs connector/instant-reader.test.mjs
+          set -o pipefail
+          node --test connector/native-score.test.mjs connector/instant-reader.test.mjs | tee native-parity.tap
+      - name: Preserve synthetic benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-parity-${{ matrix.os }}-${{ github.event.pull_request.head.sha }}
+          path: native-parity.tap
+          if-no-files-found: warn
+          retention-days: 14
