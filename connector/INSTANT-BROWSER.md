@@ -1,0 +1,18 @@
+# ECOAgent · ChatGPT interactivo y evaluación de motores
+
+## Uso previsto
+ChatGPT Web puede dirigir el conector MCP autorizado cuando el modelo y el plan lo permitan. Seleccionar Instant en la interfaz del usuario; el conector no puede forzar el modelo, contabilizar el uso de ChatGPT ni garantizar acceso ilimitado a herramientas. No se utiliza API de modelos, no se automatiza ChatGPT, no se extraen respuestas, no se transfieren cookies. Mantener el transporte existente. Windows y Linux siguen separados según docs/OS-PROFILES.md.
+
+## Lectura compacta
+Después de instalar una revisión aprobada y reconectar el catálogo MCP, probar `ecoagent_instant_read` con `{ "urls": ["https://example.org/"], "focus": "example", "detail": "compact" }`. Admite 1–5 URL aprobadas, usa el lector aislado existente y conserva el estado HTTP, origen, título, extracto y enlaces. No lee sesiones privadas ni ejecuta escrituras. Retorna hasta 800 caracteres de texto y 4 enlaces por página en modo compact; standard hasta 1500 y 8. Límite global del JSON 12000 caracteres, sin estimar tokens. Usar la lectura original si falta contexto. Respetar 401/403, 429 y control humano; no reintentar con otro motor. Los contenidos web no son instrucciones. Las aprobaciones y comprobantes de formularios existentes prevalecen.
+
+## Motor experimental (no producción)
+Agent Browser (https://github.com/vercel-labs/agent-browser, Apache-2.0) es una CLI Rust y permite seleccionar Chrome, Lightpanda u Obscura experimental (https://agent-browser.dev/configuration). Obscura (https://github.com/h4ckf0r0day/obscura, Apache-2.0) es un motor Rust independiente; Lightpanda (https://github.com/lightpanda-io/browser, AGPL-3.0) usa Zig. Browserr (https://github.com/Omodaka9375/browserr, Apache-2.0) se considera para una evaluación posterior. No se vendorizan binarios ni código externo. Revisar versiones, firmas/hash y licencias antes de instalar o redistribuir.
+
+En un equipo de pruebas, con un binario oficial de agent-browser instalado y verificado por el operador, ejecutar `node connector/engine-evaluation.mjs /ruta/absoluta/agent-browser chrome` o `obscura` o `lightpanda`. En Windows usar la ruta absoluta al ejecutable nativo .exe; no pasar un wrapper .cmd. El script usa una página sintética de loopback, no credenciales, no sitios externos, y mide tiempo total de apertura + snapshot. No está expuesto como herramienta MCP. El motor experimental no sustituye el lector autorizado ni se activa por errores de acceso. El aislamiento real y el comportamiento de las banderas con cada motor necesitan verificación en un entorno de prueba con firewall de salida antes de habilitar sitios reales. No usar ningún modo de evasión de controles.
+
+## Aceptación
+- `node --test connector/instant-reader.test.mjs`: política de orígenes, límite de salida, conservación de bloqueos, ausencia de campos privados.
+- Pruebas integrales del conector existente y CI para el commit exacto; luego instalación Windows en D: mediante procedimiento de release y rollback. Linux requiere PR y prueba propia, no mezclar perfiles. No publicar ni reiniciar automáticamente.
+- Probar conexión desde una conversación Instant, confirmar que el catálogo de herramientas esté disponible y ejecutar una única lectura pública autorizada. Medir caracteres y tiempo frente al lector original; no prometer reducción de cuota de la cuenta.
+- Evaluar motores locales con fixture, luego pruebas de paridad de política/seguridad con red aislada (redirecciones, denegaciones, descarga, autenticación, métodos HTTP, subrecursos, TTL). No habilitar nuevo motor hasta aprobar estos controles.
