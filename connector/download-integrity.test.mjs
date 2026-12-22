@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT
+// P4 prototype: synthetic files only, no MCP or production integration.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp, writeFile, readFile, rm, link} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+
+// Publish a verified staging file without replacing an existing destination.
+// Hard link is atomic and fails closed on unsupported filesystems.
+// Only exercised in a private temporary directory; not a general path API.
+async function publishFixture(staging, destination, expected) {
+  if (!/^[a-f0-9]{64}$/.test(expected)) throw new Error('invalid checksum');
+  if (digest(await readFile(staging)) !== expected) throw new Error('checksum mismatch');
+  await link(staging, destination);
+}
+async function fixture(fn) {
+  const dir = await mkdtemp(join(tmpdir(), 'ecoagent-integrity-'));
+  try { await fn(join(dir, 'download.part'), join(dir, 'download.bin')); }
+  finally { await rm(dir, {recursive:true, force:true}); }
+}
+test('P4 fixture: verified bytes can be published', () => fixture(async (part, dest) => {
+  const bytes = Buffer.from('synthetic download');
+  await writeFile(part, bytes, {flag:'wx'});
+  await publishFixture(part, dest, digest(bytes));
+  assert.deepEqual(await readFile(dest), bytes);
+}));
+test('P4 fixture: corrupted partial download never publishes', () => fixture(async (part, dest) => {
+  await writeFile(part, 'partial', {flag:'wx'});
+  await assert.rejects(publishFixture(part, dest, digest('complete')), /checksum mismatch/);
+  await assert.rejects(readFile(dest), {code:'ENOENT'});
+  assert.equal(await readFile(part,'utf8'), 'partial');
+}));
+test('P4 fixture: existing destination survives attempted publication', () => fixture(async (part, dest) => {
+  await writeFile(part, 'new', {flag:'wx'});
+  await writeFile(dest, 'old', {flag:'wx'});
+  await assert.rejects(publishFixture(part, dest, digest('new')), {code:'EEXIST'});
+  assert.equal(await readFile(dest,'utf8'), 'old');
+}));
+test('P4 fixture: invalid checksum fails closed', () => fixture(async (part, dest) => {
+  await writeFile(part, 'new', {flag:'wx'});
+  await assert.rejects(publishFixture(part, dest, 'invalid'), /invalid checksum/);
+  await assert.rejects(readFile(dest), {code:'ENOENT'});
+}));
