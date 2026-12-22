@@ -28,11 +28,31 @@ fn rank(mut input: &[u8]) -> Option<Vec<u8>> {
     Some(candidates.iter().map(|s| words.iter().filter(|w| s.contains(**w)).count() as u8).collect())
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("--benchmark-stream") {
+        return stream_rank(io::stdin().lock(), io::stdout().lock());
+    }
     let mut bytes = Vec::new();
     io::stdin().take((MAX + 1) as u64).read_to_end(&mut bytes)?;
     let scores = rank(&bytes).ok_or("invalid rank frame")?;
     use std::io::Write;
     io::stdout().write_all(&scores)?;
+    Ok(())
+}
+// Experimental bounded protocol; not connected to MCP or production.
+fn stream_rank(mut input: impl Read, mut output: impl io::Write) -> Result<(), Box<dyn std::error::Error>> {
+    for _ in 0..1000 {
+        let mut header = [0u8; 4];
+        if input.read(&mut header[..1])? == 0 { return Ok(()); }
+        input.read_exact(&mut header[1..])?;
+        let size = u32::from_be_bytes(header) as usize;
+        if size > MAX { return Err("oversized frame".into()); }
+        let mut bytes = vec![0; size];
+        input.read_exact(&mut bytes)?;
+        let scores = rank(&bytes).ok_or("invalid rank frame")?;
+        output.write_all(&(scores.len() as u32).to_be_bytes())?;
+        output.write_all(&scores)?;
+        output.flush()?;
+    }
     Ok(())
 }
 #[cfg(test)]
@@ -53,6 +73,20 @@ mod tests {
     fn unicode_and_duplicates() {
         let input = frame(&[&["café", "funding", "café"], &["café funding", "other", "funding"]]);
         assert_eq!(rank(&input), Some(vec![3, 0, 1]));
+    }
+    #[test]
+    fn stream_multiple_and_invalid_frames() {
+        let payload = frame(&[&["x"], &["x", "y"]]);
+        let mut request = (payload.len() as u32).to_be_bytes().to_vec();
+        request.extend_from_slice(&payload);
+        let mut twice = request.clone();
+        twice.extend_from_slice(&request);
+        let mut output = Vec::new();
+        stream_rank(twice.as_slice(), &mut output).unwrap();
+        assert_eq!(output, vec![0,0,0,2,1,0,0,0,0,2,1,0]);
+        assert!(stream_rank(&[0,2,0,1][..], Vec::new()).is_err());
+        assert!(stream_rank(&request[..request.len()-1], Vec::new()).is_err());
+        assert!(stream_rank(&[0,0][..], Vec::new()).is_err());
     }
     #[test]
     fn malformed_frames() {
