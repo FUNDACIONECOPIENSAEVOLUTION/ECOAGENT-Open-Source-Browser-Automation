@@ -44,3 +44,24 @@ test('P4 fixture: invalid checksum fails closed', () => fixture(async (part, des
   await assert.rejects(publishFixture(part, dest, 'invalid'), /invalid checksum/);
   await assert.rejects(readFile(dest), {code:'ENOENT'});
 }));
+
+test('P4 fixture: concurrent publishers cannot replace each other', () => fixture(async (part, dest) => {
+  const other = part + '.other';
+  await writeFile(part, 'first', {flag:'wx'});
+  await writeFile(other, 'second', {flag:'wx'});
+  const results = await Promise.allSettled([
+    publishFixture(part, dest, digest('first')),
+    publishFixture(other, dest, digest('second'))
+  ]);
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  const loser = results.find(r => r.status === 'rejected');
+  assert.equal(loser.reason.code, 'EEXIST');
+  assert.equal(await readFile(dest, 'utf8'),
+    results[0].status === 'fulfilled' ? 'first' : 'second');
+  assert.equal(await readFile(part, 'utf8'), 'first');
+  assert.equal(await readFile(other, 'utf8'), 'second');
+}));
+test('P4 fixture: missing staging file cannot publish', () => fixture(async (part, dest) => {
+  await assert.rejects(publishFixture(part, dest, digest('missing')), {code:'ENOENT'});
+  await assert.rejects(readFile(dest), {code:'ENOENT'});
+}));
