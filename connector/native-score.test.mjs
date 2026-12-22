@@ -23,3 +23,23 @@ test('real native parity (requires compiled core)',{skip:!process.env.ECOAGENT_N
  assert.equal(native.engine,'rust');assert.deepEqual(native.scores,jsScores(words,many));
  console.log('Synthetic ranking only, ms:', {native:native.ms,js:(await rankCandidates(words,many,{path:''})).ms});
 });
+
+test('native ranking parity across bounded workloads',{skip:!process.env.ECOAGENT_NATIVE_CORE},async()=>{
+ const terms=['funding','café','rescue','water','education','health','plastic','solar','project','grant','community','training'];
+ const percentile=(a,p)=>[...a].sort((x,y)=>x-y)[Math.ceil(a.length*p)-1];
+ for(const size of [10,1500,5000]){
+  const items=Array.from({length:size},(_,i)=>terms[i%terms.length]+' '+terms[(i*7+3)%terms.length]+' '+i);
+  assert.ok(encodeFrame(terms,items),'fixture must fit protocol');
+  const expected=jsScores(terms,items);
+  const samples={rust:[],js:[]};
+  for(let i=0;i<12;i++){
+   for(const engine of (i%2?['rust','js']:['js','rust'])){
+    const result=await rankCandidates(terms,items,engine==='js'?{path:''}:{});
+    assert.equal(result.engine,engine);
+    assert.deepEqual(result.scores,expected);
+    if(i>=2)samples[engine].push(result.ms);
+   }
+  }
+  console.log(JSON.stringify({fixture:'synthetic-ranking',size,samples:10,unit:'ms',rust:{p50:percentile(samples.rust,.5),p95:percentile(samples.rust,.95)},js:{p50:percentile(samples.js,.5),p95:percentile(samples.js,.95)}}));
+ }
+});
