@@ -2,9 +2,10 @@
 // P4 prototype: synthetic files only, no MCP or production integration.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, writeFile, readFile, rm, link} from 'node:fs/promises';
+import {mkdtemp, writeFile, readFile, rm, link, copyFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join, dirname} from 'node:path';
+import {createReadStream, constants} from 'node:fs';
 import {createHash} from 'node:crypto';
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -13,8 +14,19 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 // Only exercised in a private temporary directory; not a general path API.
 async function publishFixture(staging, destination, expected) {
   if (!/^[a-f0-9]{64}$/.test(expected)) throw new Error('invalid checksum');
-  if (digest(await readFile(staging)) !== expected) throw new Error('checksum mismatch');
-  await link(staging, destination);
+  // Independent snapshot in a trusted private fixture directory.
+  // Never link the caller's mutable staging inode to the destination.
+  const dir = await mkdtemp(join(dirname(destination), '.verified-'));
+  const snapshot = join(dir, 'snapshot');
+  try {
+    await copyFile(staging, snapshot, constants.COPYFILE_EXCL);
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(snapshot)) hash.update(chunk);
+    if (hash.digest('hex') !== expected) throw new Error('checksum mismatch');
+    await link(snapshot, destination);
+  } finally {
+    await rm(dir, {recursive:true, force:true});
+  }
 }
 async function fixture(fn) {
   const dir = await mkdtemp(join(tmpdir(), 'ecoagent-integrity-'));
@@ -64,4 +76,11 @@ test('P4 fixture: concurrent publishers cannot replace each other', () => fixtur
 test('P4 fixture: missing staging file cannot publish', () => fixture(async (part, dest) => {
   await assert.rejects(publishFixture(part, dest, digest('missing')), {code:'ENOENT'});
   await assert.rejects(readFile(dest), {code:'ENOENT'});
+}));
+
+test('P4 fixture: later staging writes cannot change published bytes', () => fixture(async (part, dest) => {
+  await writeFile(part, 'verified', {flag:'wx'});
+  await publishFixture(part, dest, digest('verified'));
+  await writeFile(part, 'changed');
+  assert.equal(await readFile(dest, 'utf8'), 'verified');
 }));
