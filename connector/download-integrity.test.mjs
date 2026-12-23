@@ -2,7 +2,7 @@
 // P4 prototype: synthetic files only, no MCP or production integration.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, writeFile, readFile, rm, link, copyFile} from 'node:fs/promises';
+import {mkdtemp, writeFile, readFile, rm, link, copyFile, readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, dirname} from 'node:path';
 import {createReadStream, constants} from 'node:fs';
@@ -83,4 +83,15 @@ test('P4 fixture: later staging writes cannot change published bytes', () => fix
   await publishFixture(part, dest, digest('verified'));
   await writeFile(part, 'changed');
   assert.equal(await readFile(dest, 'utf8'), 'verified');
+}));
+
+test('P4 fixture: failed verification removes private snapshot directory', () => fixture(async (part, dest) => {
+  await writeFile(part, 'partial', {flag:'wx'});
+  await assert.rejects(publishFixture(part, dest, digest('complete')), /checksum mismatch/);
+  assert.deepEqual(await readdir(dirname(dest)), ['download.part']);
+}));
+test('P4 fixture: successful publication removes private snapshot directory', () => fixture(async (part, dest) => {
+  await writeFile(part, 'complete', {flag:'wx'});
+  await publishFixture(part, dest, digest('complete'));
+  assert.deepEqual((await readdir(dirname(dest))).sort(), ['download.bin', 'download.part']);
 }));
