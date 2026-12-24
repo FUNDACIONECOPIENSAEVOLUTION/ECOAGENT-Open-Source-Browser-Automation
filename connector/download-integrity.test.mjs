@@ -2,10 +2,10 @@
 // P4 prototype: synthetic files only, no MCP or production integration.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, writeFile, readFile, rm, link, copyFile, readdir} from 'node:fs/promises';
+import {mkdtemp, writeFile, readFile, rm, link, open, readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, dirname} from 'node:path';
-import {createReadStream, constants} from 'node:fs';
+import {createReadStream} from 'node:fs';
 import {createHash} from 'node:crypto';
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -20,13 +20,23 @@ async function publishFixture(staging, destination, expected, maxBytes = 1024 * 
   const dir = await mkdtemp(join(dirname(destination), '.verified-'));
   const snapshot = join(dir, 'snapshot');
   try {
-    await copyFile(staging, snapshot, constants.COPYFILE_EXCL);
     const hash = createHash('sha256');
     let bytes = 0;
-    for await (const chunk of createReadStream(snapshot)) {
-      bytes += chunk.length;
-      if (bytes > maxBytes) throw new Error('size limit exceeded');
-      hash.update(chunk);
+    const output = await open(snapshot, 'wx', 0o600);
+    try {
+      for await (const chunk of createReadStream(staging)) {
+        if (chunk.length > maxBytes - bytes) throw new Error('size limit exceeded');
+        let offset = 0;
+        while (offset < chunk.length) {
+          const {bytesWritten} = await output.write(chunk, offset, chunk.length - offset);
+          if (bytesWritten === 0) throw new Error('short write');
+          offset += bytesWritten;
+        }
+        bytes += chunk.length;
+        hash.update(chunk);
+      }
+    } finally {
+      await output.close();
     }
     if (hash.digest('hex') !== expected) throw new Error('checksum mismatch');
     await link(snapshot, destination);
@@ -102,7 +112,7 @@ test('P4 fixture: successful publication removes private snapshot directory', ()
   assert.deepEqual((await readdir(dirname(dest))).sort(), ['download.bin', 'download.part']);
 }));
 
-// Publication limit only: copying staging still requires a separate disk quota.
+// Per-copy logical byte limit; aggregate disk quota remains separate.
 test('P4 fixture: exact size limit permits publication', () => fixture(async (part, dest) => {
   await writeFile(part, 'abcd', {flag:'wx'});
   await publishFixture(part, dest, digest('abcd'), 4);
@@ -119,4 +129,17 @@ test('P4 fixture: invalid size limits fail closed', () => fixture(async (part, d
     await assert.rejects(publishFixture(part, dest, digest('a'), limit), /invalid size limit/);
   }
   assert.deepEqual(await readdir(dirname(dest)), ['download.part']);
+}));
+
+test('P4 fixture: multi-chunk oversized source is rejected and cleaned', () => fixture(async (part, dest) => {
+  const data = Buffer.alloc(150000, 65);
+  await writeFile(part, data, {flag:'wx'});
+  await assert.rejects(publishFixture(part, dest, digest(data), 70000), /size limit exceeded/);
+  assert.deepEqual(await readdir(dirname(dest)), ['download.part']);
+  assert.deepEqual(await readFile(part), data);
+}));
+test('P4 fixture: empty source fits zero byte limit', () => fixture(async (part, dest) => {
+  await writeFile(part, '', {flag:'wx'});
+  await publishFixture(part, dest, digest(''), 0);
+  assert.equal((await readFile(dest)).length, 0);
 }));
