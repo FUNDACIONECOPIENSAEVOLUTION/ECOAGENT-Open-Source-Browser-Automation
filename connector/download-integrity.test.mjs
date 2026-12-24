@@ -12,7 +12,8 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 // Publish a verified staging file without replacing an existing destination.
 // Hard link is atomic and fails closed on unsupported filesystems.
 // Only exercised in a private temporary directory; not a general path API.
-async function publishFixture(staging, destination, expected) {
+async function publishFixture(staging, destination, expected, maxBytes = 1024 * 1024) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new Error('invalid size limit');
   if (!/^[a-f0-9]{64}$/.test(expected)) throw new Error('invalid checksum');
   // Independent snapshot in a trusted private fixture directory.
   // Never link the caller's mutable staging inode to the destination.
@@ -21,7 +22,12 @@ async function publishFixture(staging, destination, expected) {
   try {
     await copyFile(staging, snapshot, constants.COPYFILE_EXCL);
     const hash = createHash('sha256');
-    for await (const chunk of createReadStream(snapshot)) hash.update(chunk);
+    let bytes = 0;
+    for await (const chunk of createReadStream(snapshot)) {
+      bytes += chunk.length;
+      if (bytes > maxBytes) throw new Error('size limit exceeded');
+      hash.update(chunk);
+    }
     if (hash.digest('hex') !== expected) throw new Error('checksum mismatch');
     await link(snapshot, destination);
   } finally {
@@ -94,4 +100,23 @@ test('P4 fixture: successful publication removes private snapshot directory', ()
   await writeFile(part, 'complete', {flag:'wx'});
   await publishFixture(part, dest, digest('complete'));
   assert.deepEqual((await readdir(dirname(dest))).sort(), ['download.bin', 'download.part']);
+}));
+
+// Publication limit only: copying staging still requires a separate disk quota.
+test('P4 fixture: exact size limit permits publication', () => fixture(async (part, dest) => {
+  await writeFile(part, 'abcd', {flag:'wx'});
+  await publishFixture(part, dest, digest('abcd'), 4);
+  assert.equal(await readFile(dest, 'utf8'), 'abcd');
+}));
+test('P4 fixture: oversized snapshot is rejected and cleaned', () => fixture(async (part, dest) => {
+  await writeFile(part, 'abcde', {flag:'wx'});
+  await assert.rejects(publishFixture(part, dest, digest('abcde'), 4), /size limit exceeded/);
+  assert.deepEqual(await readdir(dirname(dest)), ['download.part']);
+}));
+test('P4 fixture: invalid size limits fail closed', () => fixture(async (part, dest) => {
+  await writeFile(part, 'a', {flag:'wx'});
+  for (const limit of [-1, NaN, Infinity, 1.5]) {
+    await assert.rejects(publishFixture(part, dest, digest('a'), limit), /invalid size limit/);
+  }
+  assert.deepEqual(await readdir(dirname(dest)), ['download.part']);
 }));
