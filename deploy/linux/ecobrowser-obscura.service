@@ -1,0 +1,19 @@
+[Unit]
+Description=ECOBrowser isolated Obscura MCP (experimental)
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+ExecStart=/bin/bash "%h/.local/share/ecobrowser/start-obscura-isolated.sh"
+Environment=OBSCURA_EXECUTABLE=%h/.local/bin/obscura
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target
