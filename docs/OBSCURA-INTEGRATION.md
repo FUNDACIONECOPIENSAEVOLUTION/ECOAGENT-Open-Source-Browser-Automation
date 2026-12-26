@@ -18,3 +18,12 @@ This is local Node-to-Obscura validation, not ChatGPT-to-Obscura validation.
 6. Repeat independently on Linux. No exposure of port 8795 to the public internet.
 
 No cookie or storage-state export, arbitrary JavaScript, or credential tools should be exposed. Codex is not required by the local smoke test.
+
+## Additional validation (2026-12-26)
+- Windows operator verified scheduled watchdog recovery: PID 9284 replaced by 13660, loopback TCP 8795 available, task result 0.
+- Local desktop MCP returned 67 tools, including discovery; Obscura reported 38 tools.
+- Cross-platform mocked adapter tests and desktop syntax check passed in GitHub Actions run 52010288595 (Windows and Ubuntu, Node 22).
+- The fixed-origin probe is separately gated by ECOAGENT_ENABLE_OBSCURA=1 and ECOAGENT_ENABLE_OBSCURA_PROBE=1. Keep the second flag disabled until a dedicated unauthenticated instance and network restrictions are verified.
+- The probe's fixed destination and bounded response are not a network sandbox. Do not enable arbitrary URLs, redirects, cookies, storage, or evaluation through this adapter.
+- Windows and Linux runtime deployment remain independent. Linux CI does not establish real Obscura availability.
+- ChatGPT Instant tool catalog and end-to-end invocation remain unverified. Do not report discovery as navigation readiness.
