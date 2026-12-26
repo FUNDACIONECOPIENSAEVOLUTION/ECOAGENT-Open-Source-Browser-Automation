@@ -27,3 +27,6 @@ No cookie or storage-state export, arbitrary JavaScript, or credential tools sho
 - The probe's fixed destination and bounded response are not a network sandbox. Do not enable arbitrary URLs, redirects, cookies, storage, or evaluation through this adapter.
 - Windows and Linux runtime deployment remain independent. Linux CI does not establish real Obscura availability.
 - ChatGPT Instant tool catalog and end-to-end invocation remain unverified. Do not report discovery as navigation readiness.
+
+## Latest operator evidence
+Windows isolated watchdog, 10/10 unit tests, explicit private-IP blocking via fetch and MCP, fixed public probe successful, 68 local tools and tunnel ready. Remote catalog still missing new tools. See [installation guide](OBSCURA-INSTALL-ES.md).
