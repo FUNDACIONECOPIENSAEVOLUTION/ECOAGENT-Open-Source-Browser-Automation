@@ -1,0 +1,41 @@
+name: Native core parity
+on:
+  pull_request:
+    paths:
+      - 'connector/native-core/**'
+      - 'connector/native-score*'
+      - 'connector/instant-reader*'
+      - '.github/workflows/native-core.yml'
+permissions:
+  contents: read
+jobs:
+  parity:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: rustc --version
+      - run: cargo test --offline --manifest-path connector/native-core/Cargo.toml
+      - run: cargo build --offline --release --manifest-path connector/native-core/Cargo.toml
+      - name: Native and JS parity
+        shell: bash
+        run: |
+          export ECOAGENT_NATIVE_CORE="$(pwd)/connector/native-core/target/release/ecoagent-native-core"
+          if [ "$RUNNER_OS" = Windows ]; then
+            export ECOAGENT_NATIVE_CORE="$(cygpath -w "$ECOAGENT_NATIVE_CORE.exe")"
+          fi
+          set -o pipefail
+          node --test connector/native-score.test.mjs connector/instant-reader.test.mjs connector/native-core/stream-benchmark.test.mjs | tee native-parity.tap
+      - name: Preserve synthetic benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-parity-${{ matrix.os }}-${{ github.event.pull_request.head.sha }}
+          path: native-parity.tap
+          if-no-files-found: warn
+          retention-days: 14
