@@ -143,3 +143,53 @@ test('P4 fixture: empty source fits zero byte limit', () => fixture(async (part,
   await publishFixture(part, dest, digest(''), 0);
   assert.equal((await readFile(dest)).length, 0);
 }));
+
+// In-process logical reservation budget for synthetic publications only.
+// Counts reserved maximum bytes and committed bytes, not physical disk usage.
+// No cross-process, restart, or external-writer guarantees.
+function fixtureBudget(limit) {
+  if (!Number.isSafeInteger(limit) || limit < 0) throw new Error('invalid quota');
+  let used = 0;
+  return {
+    async publish(part, dest, expected, reservation) {
+      if (!Number.isSafeInteger(reservation) || reservation < 0)
+        throw new Error('invalid reservation');
+      if (reservation > limit - used) throw new Error('quota exceeded');
+      used += reservation;
+      try {
+        await publishFixture(part, dest, expected, reservation);
+      } catch (error) {
+        used -= reservation;
+        throw error;
+      }
+      // Conservatively retain the full reservation on success.
+    }
+  };
+}
+test('P4 fixture: concurrent reservations cannot exceed aggregate budget', () => fixture(async (part, dest) => {
+  await writeFile(part, 'abcd', {flag:'wx'});
+  const budget = fixtureBudget(4);
+  const results = await Promise.allSettled([
+    budget.publish(part, dest, digest('abcd'), 4),
+    budget.publish(part, dest + '.other', digest('abcd'), 4)
+  ]);
+  assert.equal(results[0].status, 'fulfilled');
+  assert.equal(results[1].status, 'rejected');
+  assert.match(results[1].reason.message, /quota exceeded/);
+  assert.equal(await readFile(dest, 'utf8'), 'abcd');
+  assert.deepEqual((await readdir(dirname(dest))).sort(), ['download.bin', 'download.part']);
+}));
+test('P4 fixture: failed publication releases reservation', () => fixture(async (part, dest) => {
+  await writeFile(part, 'abcd', {flag:'wx'});
+  const budget = fixtureBudget(4);
+  await assert.rejects(budget.publish(part, dest, digest('wrong'), 4), /checksum mismatch/);
+  await budget.publish(part, dest, digest('abcd'), 4);
+  await assert.rejects(budget.publish(part, dest + '.other', digest('abcd'), 1), /quota exceeded/);
+}));
+test('P4 fixture: invalid reservations cannot corrupt budget', () => fixture(async (part, dest) => {
+  await writeFile(part, 'a', {flag:'wx'});
+  const budget = fixtureBudget(1);
+  for (const n of [-1, NaN, Infinity, 0.5])
+    await assert.rejects(budget.publish(part, dest, digest('a'), n), /invalid reservation/);
+  await budget.publish(part, dest, digest('a'), 1);
+}));
