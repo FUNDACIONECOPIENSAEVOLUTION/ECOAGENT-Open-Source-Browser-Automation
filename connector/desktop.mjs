@@ -1,3 +1,4 @@
+import {probeObscura} from '../engines/obscura-public-probe.mjs';
 import {inspectEngines} from '../engines/engine-router.mjs';
 import {createReviewedDomainState} from './reviewed-domain-state.mjs';
 import {localWorkSites,localWorkOrigin,createViewRequests} from './local-work-sites.mjs';
@@ -48,6 +49,10 @@ const control=createControl();
 // Experimental opt-in: discovery only, no browser actions.
 if(process.env.ECOAGENT_ENABLE_OBSCURA==='1'){
  server.tool('ecoagent_obscura_health','Check local Obscura MCP availability. Discovery only; does not navigate or expose credentials.',{},{readOnlyHint:true,openWorldHint:false},async()=>result(await inspectEngines({existingEngine:browserEngineName()})));
+}
+// Separate explicit opt-in for a fixed public navigation smoke test.
+if(process.env.ECOAGENT_ENABLE_OBSCURA==='1' && process.env.ECOAGENT_ENABLE_OBSCURA_PROBE==='1'){
+ server.tool('ecoagent_obscura_probe','Navigate a dedicated unauthenticated Obscura instance to the fixed public example.org test page. No arbitrary URLs or credential access.',{},{readOnlyHint:true,openWorldHint:true},async()=>result(await probeObscura()));
 }
 server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.67.0',browserEngine:browserEngineName(),alternativeBrowserEngine:'chromium',publicReadOrigins:origins,publicDomainCatalog:domainCatalog(),reviewedDomainPersistence:reviewedDomains.status(),documentPersistence:vault.status(),localWorkSites:localWorkSites.list(),chromeDirect:direct.health()}));
 async function readPage(url){
