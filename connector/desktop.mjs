@@ -1,3 +1,4 @@
+import {inspectEngines} from '../engines/engine-router.mjs';
 import {createReviewedDomainState} from './reviewed-domain-state.mjs';
 import {localWorkSites,localWorkOrigin,createViewRequests} from './local-work-sites.mjs';
 import {validateFileSelection} from './form-attachment-policy.mjs';
@@ -44,6 +45,10 @@ let remoteQuietUntil=0;
 const remotePreviewCooldown=5000;
 const {createControl}=await import('./manual-control.mjs');
 const control=createControl();
+// Experimental opt-in: discovery only, no browser actions.
+if(process.env.ECOAGENT_ENABLE_OBSCURA==='1'){
+ server.tool('ecoagent_obscura_health','Check local Obscura MCP availability. Discovery only; does not navigate or expose credentials.',{},{readOnlyHint:true,openWorldHint:false},async()=>result(await inspectEngines({existingEngine:browserEngineName()})));
+}
 server.tool('ecoagent_local_health','Check the local ECOAGENT connector. No network or browser action.',{},{readOnlyHint:true},async()=>result({ok:true,mode:'local-stdio',version:'0.67.0',browserEngine:browserEngineName(),alternativeBrowserEngine:'chromium',publicReadOrigins:origins,publicDomainCatalog:domainCatalog(),reviewedDomainPersistence:reviewedDomains.status(),documentPersistence:vault.status(),localWorkSites:localWorkSites.list(),chromeDirect:direct.health()}));
 async function readPage(url){
  const u=readURL(url);
