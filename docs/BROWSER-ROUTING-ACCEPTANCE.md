@@ -1,0 +1,7 @@
+# Hybrid browser routing — acceptance plan
+Public anonymous research: prefer Obscura only after fixed probe is callable from ChatGPT and network enforcement covers redirects, subresources and DNS. Existing isolated Chromium remains fallback for reads. Never replay writes automatically.
+Authenticated social sites: use explicitly authorized visible Chrome profile, local extension approval and exact origin. Do not copy cookies to Obscura. Obscura authenticated mode remains experimental, with independent manually authenticated state if supported; respect platform restrictions, no bypass of challenges.
+Private applications: separate typed local connectors with exact destinations and operations, not global private-network access.
+Publishing: prepare draft, verify account/page and content, obtain explicit approval for exact action, execute once, verify receipt; no automatic retries. Existing Chrome Direct does not provide general posting.
+Acceptance sequence: (1) remote fixed Obscura probe; (2) public read and link following with network enforcement; (3) Chrome Direct approved visible open and profile confirmation; (4) public Facebook, Instagram, LinkedIn read-only compatibility; (5) authenticated read and draft with separate consent; (6) approved publishing test only if supported. Windows and Linux independent.
+Evidence 2026-12-26: remote ECOAGENT local_read returned HTTP 200 Example Domain via Chromium; not Obscura. Local Obscura fixed probe and private IP denial verified by operator. Remote Obscura tools still absent. No social publication tested.
